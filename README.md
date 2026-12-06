@@ -1,158 +1,157 @@
 # omnik
 
+## OverView
+
+Based on [PolicyIK]() and [Supermimic](), we build a general omni IK method for many kinds of robot, based on UMI data, we call it `omnik`.
+
+In this work, we want anyone can train their controller for any robot with any UMI-only data easily.
+
+## Installation
+### Install UV (if not installed)
+``` bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
+source ~/.bashrc
+```
+
+### Install OmnIK
+``` bash
+mkdir ~/omnik_ws
+git clone --recurse-submodules https://github.com/Victor-RoboNeo/omnik.git
+git clone https://github.com/HybridRobotics/mjlab_research.git
+cd omnik
+uv sync
+```
+
+## Example Pipeline
+
+In this example pipeline, we use data in the [Universal Manipulation Interface]() Work, and select a unfold subset fot test.
+
+### Active Environment
+```bash
+cd ~/omnik_ws/omnik
+source .venv/bin/activate
+```
+
+### Data Construction
+
+`ik_gen complete` reads a directory recursively and solves each `.npz` once, keeping every frame and the original time axis. One dataset is one folder; one file is one continuous trajectory.
+
 ```text
-src/omnik/omni_ik/
-├── __main__.py          # 命令行
-├── data/                # 机器人配置、轨迹编码、IK 搜索、transition
-├── env/                 # 想象展开、关节执行、可微运动学、物理采集
-├── policy/              # 策略训练、推理、评估、PolicyIK 导出
-├── runner/              # 在线采集、序列窗口、分布式训练
-└── world_model/         # 速度增量 world model，以及可选的关节 token
+datasets/
+└── dataset_name/
+    ├── episode_000.npz
+    │   ├── eef_names           [K]          config names, e.g. left_wrist, right_wrist
+    │   ├── eef_poses           [T, K, 7]    x, y, z, qw, qx, qy, qz
+    │   ├── time_s              [T]          seconds, strictly increasing
+    │   ├── pose_mode           scalar       absolute | relative
+    │   ├── coordinate_frame    scalar       world | default_eef
+    │   └── quaternion_order    scalar       wxyz
+    ├── episode_001.npz
+    │   └── same arrays
+    └── episode_002.npz
+        └── same arrays
 ```
 
-## 运行前
+Positions are meters. `time_s` can be replaced by a positive scalar `fps`. An xyz block and a quaternion block are each entirely finite or entirely NaN.
 
-在 `omnik_ws` 下执行。`omnik/.venv` 没有装完，不要往里面补包。使用已经装好依赖的解释器：
+- UMI frame-to-frame increments: `pose_mode=relative`, `coordinate_frame=default_eef`. Frame 0 starts at `FK(robot.neutral)`, then `T_t = T_{t-1} @ delta_t`.
+- Recorded world poses: `pose_mode=absolute`, `coordinate_frame=world`. A missing `pose_mode` with `coordinate_frame=world` is also read as absolute.
 
-```bash
-cd /data/home/zhangwenjie/victor/omnik_ws
-export PYTHONPATH="$PWD/omnik/src:$PWD/mjlab_research/src${PYTHONPATH:+:$PYTHONPATH}"
-export MUJOCO_GL=disable
-PY=/data/home/zhangwenjie/victor/omniik/supermimic/.venv/bin/python
+Names must match the robot config. Wrist-only input is valid; unspecified end effectors stay unconstrained and are filled by the solved whole-body pose.
 
-"$PY" -m omnik.omni_ik --help
-"$PY" -m omnik.omni_ik <子命令> --help
+### Data Download & Process
+``` bash
+cd ~/omnik_ws/omnik
+python tests/test_data_download.py --root datasets/umi_cloth_fold_test
+python tests/test_data_process.py --input datasets/umi_cloth_fold_test --eef-names left_wrist right_wrist
 ```
+`--eef-names` is the left name, then the right name. Those strings are not read from the UMI archive. The archive only has `robot0_*` and `robot1_*` arrays; UMI's own convention maps `robot1` to the left gripper and `robot0` to the right, and the process script keeps that column order. The labels written into each episode's `eef_names` come from this flag.
 
-下面的命令都把 `python` 写成 `"$PY"`。训练命令加上 `TORCH_COMPILE_DISABLE=1` 可以跳过编译。已有输出文件时加 `--force` 才会覆盖；`generate` 和 `demo` 需要空目录。
+They must be the keys of `end_effectors` in the robot JSON used to build the library and run search. In `src/omnik/ik_gen/examples/bi_home.json` those keys are `left_wrist` and `right_wrist`, bound to the MuJoCo sites `arm_left_tool` and `arm_right_tool`. A different robot uses whatever keys are in its own `end_effectors` object.
 
-## 共用参数
-
-| 参数 | 默认 | 用在 |
-| --- | --- | --- |
-| `--output` | 必填 | 除 `prepare` 在自己的参数里要求外，其余子命令都要 |
-| `--force` | 关 | 全部子命令，允许覆盖已有输出 |
-| `--robot` | 必填 | `build` `generate` `search` `train-tokenizer` `encode` `dataset` `collect-dynamics` `infer` |
-| `--robot-config` | 无 | `train-world-model` `train-policy`；轨迹目录对应的机器人 JSON |
-| `--fps` | `30` | `generate` `search` `train-tokenizer` `encode` `dataset` `collect-dynamics` |
-| `--device` | `cpu` | `train-tokenizer` `encode` `train-world-model` `train-policy` `demo` `condition-policyik` `infer` |
-| `--steps` | `1000` | `train-tokenizer` `train-world-model` `train-policy` `demo`。恢复训练时这是累计目标步数 |
-| `--batch-size` | world model 和 policy 为 `2048`，其余为 `256` | 同上四个训练命令 |
-| `--resume` | 无 | `train-world-model` `train-policy` |
-| `--save-interval` | `1000` | `train-world-model` `train-policy` |
-
-## 子命令
-
-检查整条链路。100 步只验证能跑通：
-
-```bash
-TORCH_COMPILE_DISABLE=1 "$PY" -m omnik.omni_ik demo \
-  --output outputs/demo_goal_30hz --samples 2000 \
-  --clips 4 --frames 65 --steps 100 --batch-size 128 \
-  --trajectory-length 5 --device cpu
-```
-
-| 子命令 | 作用 | 参数 |
-| --- | --- | --- |
-| `prepare` | 由 URDF/MJCF 写出机器人配置 | `--model` `--output` `--options` JSON |
-| `build` | 采样配置库 | `--samples` `200000` `--seed` `0` |
-| `generate` | 生成平滑关节片段 | `--library` `--clips` `8` `--frames` `61` `--motion-scale` `0.08` `--seed` `0` |
-| `search` | 按末端轨迹搜索连续关节路径 | `--input` `--library` `--clip` `--top-k` `8` `--candidates` `12` `--retrieval-count` `48` `--beam-width` `64` `--max-edge-evaluations` `200000` `--position-tolerance` `0.01` `--orientation-tolerance-deg` `2` `--initial-qpos` |
-| `dataset` | 把关节路径做成 transition | `--paths` 一个或多个 npz |
-| `merge` | 合并 transition | `--input` 一个或多个 npz |
-| `collect-dynamics` | 采集 MuJoCo PD 响应 | `--paths` `--actuated-joints` `--kp` `50` `--kd` `5` `--force-limit` `40` `--substeps` `10` |
-| `train-world-model` | 训练速度增量模型 | `--dataset` `--robot-config` `--horizon` `8` `--num-batches` `10` `--hidden-dims` `2048 2048 2048` |
-| `train-policy` | 训练末端轨迹到关节目标的策略 | 见下一节 |
-| `infer` | 由末端轨迹和实测状态输出关节位置目标 | `--policy` `--input` `--clip` `--initial-qpos` `--initial-qvel` |
-| `train-tokenizer` | 可选，拟合关节 token | `--paths` `--chunk-size` `8` `--latent-dim` `32` `--codebook-size` `128` |
-| `encode` | 可选，把路径编成 token | `--paths` `--tokenizer` |
-| `export-policyik` | 导出 FlashSAC encoder | `--network` `--checkpoint` `--manifest` |
-| `condition-policyik` | 给数据集补 PolicyIK latent | `--dataset` `--encoder` `--observations` |
-
-当前位置目标训练不需要 `train-tokenizer` 和 `encode`。旧的速度 action checkpoint 不能直接 `--resume`。
-
-训练的 `--dataset` 可以直接读取完整轨迹 NPZ 文件夹：每个文件保存一条完整路径 `qpos[T,nq]`，或同一源轨迹的多个候选 `qpos[P,T,nq]`。传入生成这些路径时使用的 `--robot-config`；下面示例使用 `outputs/my_robot/robot.json`。Dataset 载入后才按 source/candidate 切训练窗口，不跨源轨迹或候选拼接，不需要先合并为 `transitions.npz`。旧的单文件 `transitions.npz` 输入仍兼容。
-
-### 训练 world model
-
-```bash
-"$PY" -m omnik.omni_ik train-world-model \
-  --dataset outputs/my_robot/paths \
-  --robot-config outputs/my_robot/robot.json \
-  --output outputs/my_robot/world_model.pt \
-  --steps 10000 --horizon 8 --num-batches 10 --batch-size 2048 \
-  --hidden-dims 2048 2048 2048 --save-interval 100 --device cuda:0
-```
-
-### 训练策略
-
-```bash
-"$PY" -m omnik.omni_ik train-policy \
-  --dataset outputs/my_robot/paths \
-  --robot-config outputs/my_robot/robot.json \
-  --world-model outputs/my_robot/world_model.pt \
-  --output outputs/my_robot/inverse_policy.pt \
-  --steps 10000 --horizon 32 --num-batches 1 --batch-size 4096 \
-  --trajectory-length 5 --history-length 1 \
-  --num-envs 2048 --replay-capacity 1000 --replay-ratio 16 \
-  --wm-batch-size 1024 --wm-num-batches 10 \
-  --hidden-dims 2048 1024 512 256 \
-  --save-interval 100 --device cuda:0
-```
-
-| 参数 | 默认 | 含义 |
-| --- | --- | --- |
-| `--dataset` `--world-model` `--output` | 必填 | 完整轨迹 NPZ 目录（兼容旧 transition 文件）、已训练 world model、策略 checkpoint |
-| `--robot-config` | 无 | 目录输入提供配套机器人 JSON，用于构造状态、速度和 TCP；旧数据缺少运动学时也可补全 |
-| `--trajectory-length` | `5` | 每个控制周期看到的末端目标个数 |
-| `--history-length` | `1` | 策略使用的状态历史长度 |
-| `--horizon` | `32` | 想象展开步数 |
-| `--num-batches` | `1` | 每次策略更新的 batch 数 |
-| `--num-envs` | `2048` | 每个 rank 的采集环境数 |
-| `--replay-capacity` | `1000` | 每个环境保留的时间帧数 |
-| `--replay-ratio` | `16` | 采集步和 learner 更新的比例 |
-| `--wm-horizon` | 空 | 覆盖 world model 更新窗口；默认沿用 checkpoint |
-| `--wm-batch-size` | `1024` | world model 的 minibatch |
-| `--wm-num-batches` | `10` | 每次采集后的 world model 更新次数 |
-| `--hidden-dims` | `2048 1024 512 256` | 策略 MLP 宽度 |
-
-### 推理
-
-```bash
-"$PY" -m omnik.omni_ik infer \
-  --robot outputs/my_robot/config.json \
-  --policy outputs/my_robot/inverse_policy.pt \
-  --input target.npz \
-  --initial-qpos initial_qpos.npy --initial-qvel initial_qvel.npy \
-  --device cpu --output outputs/my_robot/predicted_joints.npz
-```
-
-`--initial-qpos` 是长度为 `nq` 的 npy。省略 `--initial-qvel` 时初速为零。输出里的 `qpos_command` 交给位置控制器；`implied_qvel` 只用于检查位置跨度。
-
-在线调用：
+The script default, used when `--eef-names` is omitted, is `left_tcp` `right_tcp`. Change that permanent default in `tests/test_data_process.py`:
 
 ```python
-from omnik.ik_gen import RobotModel
-from omnik.omni_ik.policy.inference import TrajectoryJointController
-
-robot = RobotModel("outputs/my_robot/config.json")
-controller = TrajectoryJointController(robot, "outputs/my_robot/inverse_policy.pt")
-command = controller.step(trajectory, measured_qpos, measured_qvel)
-qpos_command = command["qpos_command"]
+parser.add_argument("--eef-names", nargs=2, default=["left_tcp", "right_tcp"], ...)
 ```
 
-新的目标序列开始前调用 `controller.reset()`。
+Replace the two default strings, still left then right. One command can override them without editing the file, as the example above does for `bi_home.json`. Search matches names exactly and does not rename `left_tcp` to `left_wrist`.
 
-## Acknowledgements
+### IK Generation with IK_Gen
 
-SuperMimic contains code inspired by these projects:
+IK Gen is our own offline inverse-kinematics library, inspired by PolicyIK: an end-effector trajectory is turned into whole-body joint supervision instead of one analytic IK solution. We first sample a finite library of valid configurations. For each frame, search retrieves a few nearby library seeds, refines them onto the recorded wrists, and keeps several of those poses. A finite beam search then links the poses across time. Its cost is squared joint velocity plus squared acceleration, so the surviving paths stay smooth, and it returns up to `--top-k` complete paths. The beam only sees the retained seeds, so this is not every IK solution and not a continuous-space global optimum.
 
-- [ControlVAE](https://github.com/heyuanYao-pku/Control-VAE) (BSD-3-Clause)
-- [robotic_world_model](https://github.com/leggedrobotics/robotic_world_model) (Apache-2.0)
-- [DreamerV3](https://github.com/danijar/dreamerv3) (MIT)
+#### Build the library
 
-## License
+Run this once. `--samples 200000` is the number of configurations to keep, not the number of random draws. Sampling stops at that count or at the attempt budget, which defaults to 20 attempts per requested sample. A library only loads with the config that built it.
 
-Copyright 2026 The SuperMimic Authors.
+```bash
+cd ~/omnik_ws/omnik
+source .venv/bin/activate
+python -m omnik.ik_gen build \
+  --config src/omnik/ik_gen/examples/bi_home.json \
+  --output outputs/ik_gen/bi_home_library_200k.npz \
+  --samples 200000 \
+  --voxel-size 0.05 --max-per-cell 8 --min-joint-distance 0.05 \
+  --seed 0
+```
 
-Released under the [Apache License 2.0](LICENSE).
+#### Search episodes
+
+`search` reads one NPZ or every top-level `.npz` in a folder, resamples each trajectory, and writes one NPZ containing up to `--top-k` complete paths. The default `--fps 30` rebuilds each episode on `t = 0, 1/30, 2/30, ...` and drops a short leftover tail; it does not keep the source 60000/1001 Hz grid. Pass another positive `--fps` to change that grid.
+
+`--output` can be omitted. A single trajectory is written beside itself as `episode_000000_joint.npz`. A folder is written to a new `joints/` directory inside that folder, keeping each original file name. Pass `--output` to choose another NPZ or another directory. Files already named `*_joint.npz` are not searched again.
+
+```bash
+python -m omnik.omni_ik search \
+  --robot src/omnik/ik_gen/examples/bi_home.json \
+  --library outputs/ik_gen/bi_home_library_200k.npz \
+  --input datasets/umi_cloth_fold_test/episode_000000.npz \
+  --fps 30 \
+  --top-k 8 --candidates 12 --retrieval-count 48 --beam-width 64 \
+  --position-tolerance 0.01 --orientation-tolerance-deg 2 \
+  --max-edge-evaluations 200000
+```
+
+That writes `../datasets/umi_cloth_fold_test/episode_000000_joint.npz`. To search the whole dataset:
+
+```bash
+python -m omnik.omni_ik search \
+  --robot src/omnik/ik_gen/examples/bi_home.json \
+  --library outputs/ik_gen/bi_home_library_200k.npz \
+  --input datasets/umi_cloth_fold_test \
+  --fps 30 \
+  --top-k 8 --candidates 16 --retrieval-count 16 --beam-width 64 \
+  --nodes 16 \
+  --position-tolerance 0.01 --orientation-tolerance-deg 2 \
+  --max-edge-evaluations 200000
+
+python -m omnik.omni_ik search \
+  --robot src/omnik/ik_gen/examples/bi_home.json \
+  --library outputs/ik_gen/bi_home_library_200k.npz \
+  --input datasets/umi_cloth_fold_test_few \
+  --fps 30 \
+  --top-k 2 --candidates 4 --retrieval-count 4 --beam-width 8 \
+  --nodes 4 \
+  --position-tolerance 0.01 --orientation-tolerance-deg 2 \
+  --max-edge-evaluations 200000
+```
+
+`--nodes` is how many trajectories to search at once. `1` searches one episode at a time and keeps the frame progress bar. That writes `datasets/umi_cloth_fold_test/joints/episode_000000.npz` and one file per remaining episode. One failed episode does not remove results that already succeeded. `--input` can also be a named-joint motion directory; `--clip` selects one clip there and does not apply to these NPZ files or to a folder.
+
+What the flags do:
+
+- `--top-k` is how many full paths to keep. The saved `qpos` has shape `[P, T, nq]`, with `P <= top-k`.
+- `--candidates` is how many refined joint solutions to keep at one frame. `--retrieval-count` is how many library rows are retrieved as seeds for that frame. It must be at least `--candidates`.
+- `--beam-width` is how many partial paths survive from one frame to the next. It must be at least `--top-k`. A feasible path can be pruned here, so the result is not every IK solution and not a continuous-space global optimum.
+- A frame is accepted only when every constrained end effector is inside 1 cm and 2°, the configuration is inside joint limits, and penetration stays within the config tolerance. NaN position or quaternion blocks are unconstrained.
+- An edge between two frames is rejected when it exceeds the config velocity limit (3 rad/s) or acceleration limit (30 rad/s²), when an interior sample is invalid, or when the interpolated end effector leaves the same tolerance. Interior samples use linear positions and shortest-arc quaternion slerp. This does not certify continuous collision freedom.
+- The path cost is a weighted integral of squared interval velocity and squared interior acceleration. Returned paths are ordered by that cost.
+- Every kept path is checked again with `ik_gen` completion. If none pass, the command fails and does not write a partial trajectory. `--max-edge-evaluations` is the budget for those edge checks.
+
+`--initial-qpos initial.npy` pins frame 0 to a finite `qpos` vector of length `nq`. That pose must already meet the first-frame target. These relative episodes start at the home end-effector pose, so the library neutral pose already satisfies frame 0 and the flag can be omitted.
+
+The output NPZ stacks one entry per path for `qpos`, `qvel`, `qacc`, `joint_pos`, `eef_poses`, `position_error_m`, and `orientation_error_rad`. `path_cost[P]` is the search cost. `time_s[T]` is the resampled clock. `metadata_json` records `returned_paths`, `requested_top_k`, and the tolerances.
+
+`ik_gen complete` is the single-path variant. It keeps the original timestamps, does not resample, and writes `qpos` with shape `[T, nq]`. Its `--candidates` flag is still only the per-frame seed count. Use `search` when one end-effector trajectory should produce several joint solutions.
+

@@ -15,6 +15,7 @@ dependencies = [
     "mjlab[cu126]",
     "warp-lang>=1.15",
     "ruff>=0.14.10",
+    "tqdm>=4.67",
     "viser>=1.0.24",
 ]
 

@@ -4,18 +4,22 @@ from __future__ import annotations
 
 import argparse
 import json
+import multiprocessing
 import os
 import sys
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 
 os.environ.setdefault("MUJOCO_GL", "disable")
 
 import numpy as np
+from tqdm import tqdm
 
 from omnik.ik_gen import ConfigurationLibrary, RobotModel, build_library
 from omnik.ik_gen.trajectory import load_trajectory
-
 from omnik.omni_ik.data.io import metadata, read_npz, save_npz
+from omnik.omni_ik.data.search import resample_trajectory, search_trajectories
+from omnik.omni_ik.data.search_workers import init_search_worker, search_one_episode
 
 
 def _report(value):
@@ -58,8 +62,21 @@ def _parser():
   search.add_argument("--retrieval-count", type=int, default=48)
   search.add_argument("--beam-width", type=int, default=64)
   search.add_argument("--max-edge-evaluations", type=int, default=200000)
+  search.add_argument(
+    "--nodes",
+    type=int,
+    default=1,
+    help="Process count for a folder of trajectories. 1 keeps the per-frame progress bar.",
+  )
   search.add_argument("--position-tolerance", type=float, default=0.01)
   search.add_argument("--orientation-tolerance-deg", type=float, default=2.0)
+  search.add_argument(
+    "--output",
+    help=(
+      "NPZ for one trajectory, or a directory for a folder of trajectories. "
+      "Defaults to <name>_joint.npz beside a single trajectory, or <folder>/joints/ for a directory."
+    ),
+  )
   search.add_argument(
     "--initial-qpos", help="Explicit finite qpos[nq] NPY hard anchor for first frame"
   )
@@ -169,7 +186,6 @@ def _parser():
     prepare,
     build,
     generate,
-    search,
     tokenizer,
     encode,
     dataset,
@@ -185,14 +201,15 @@ def _parser():
     if command is not prepare:
       command.add_argument("--output", required=True)
     command.add_argument("--force", action="store_true")
+  search.add_argument("--force", action="store_true")
   return parser
 
 
 def run_demo(args):
   from omnik.omni_ik.data.data import make_transitions, merge_transitions
   from omnik.omni_ik.data.generate import generate_clips
-  from omnik.omni_ik.policy.policy import train_inverse_policy
   from omnik.omni_ik.data.search import resample_trajectory, search_trajectories
+  from omnik.omni_ik.policy.policy import train_inverse_policy
   from omnik.omni_ik.world_model.world_model import train_world_model
 
   out = Path(args.output).resolve()
@@ -273,6 +290,194 @@ def run_demo(args):
   return report
 
 
+def _motion_directory(path):
+  return (
+    path.is_dir()
+    and (path / "joint_pos.npy").is_file()
+    and (path / "joint_names.json").is_file()
+  )
+
+
+def _search_inputs(source):
+  """One NPZ or motion directory, or every top-level episode NPZ in a folder."""
+  if source.is_file() or _motion_directory(source):
+    return [source]
+  if not source.is_dir():
+    raise ValueError(f"Trajectory does not exist: {source}")
+  episodes = sorted(
+    path
+    for path in source.glob("*.npz")
+    if path.is_file() and not path.stem.endswith("_joint")
+  )
+  if not episodes:
+    raise ValueError(f"No NPZ trajectories found in: {source}")
+  return episodes
+
+
+def _search_destination(source, episode, output, *, many):
+  if output is None:
+    if many:
+      return source / "joints" / episode.name
+    if episode.is_file():
+      return episode.with_name(f"{episode.stem}_joint.npz")
+    return episode.parent / f"{episode.name}_joint.npz"
+  output = Path(output).expanduser()
+  if many:
+    if output.suffix.lower() == ".npz":
+      raise ValueError(
+        "--output must be a directory when --input is a folder of trajectories"
+      )
+    return output / episode.name
+  return output
+
+
+def _search_job(args, source, episode, many, initial):
+  destination = _search_destination(source, episode, args.output, many=many).resolve()
+  if destination == episode.resolve():
+    raise ValueError(f"--output must differ from the input trajectory: {episode}")
+  return {
+    "episode": str(episode),
+    "destination": str(destination),
+    "clip": None if many else args.clip,
+    "fps": args.fps,
+    "top_k": args.top_k,
+    "candidates": args.candidates,
+    "retrieval_count": args.retrieval_count,
+    "beam_width": args.beam_width,
+    "position_tolerance": args.position_tolerance,
+    "orientation_tolerance": np.deg2rad(args.orientation_tolerance_deg),
+    "initial_qpos": initial,
+    "max_edge_evaluations": args.max_edge_evaluations,
+    "force": args.force,
+  }
+
+
+def _run_search_parallel(args, jobs):
+  context = multiprocessing.get_context("spawn")
+  saved, failures = [], []
+  with ProcessPoolExecutor(
+    max_workers=min(args.nodes, len(jobs)),
+    mp_context=context,
+    initializer=init_search_worker,
+    initargs=(str(args.robot), str(Path(args.library).expanduser())),
+  ) as pool:
+    futures = [pool.submit(search_one_episode, job) for job in jobs]
+    for future in tqdm(
+      as_completed(futures),
+      total=len(futures),
+      desc="search",
+      unit="episode",
+      dynamic_ncols=True,
+    ):
+      outcome = future.result()
+      if outcome["ok"]:
+        saved.append(outcome["output"])
+      else:
+        failures.append({"input": outcome["input"], "error": outcome["error"]})
+        tqdm.write(f"failed {Path(outcome['input']).name}: {outcome['error']}", file=sys.stderr)
+  return saved, failures
+
+
+def _run_search(args, robot):
+  if isinstance(args.nodes, bool) or args.nodes < 1:
+    raise ValueError("--nodes must be a positive integer")
+  source = Path(args.input).expanduser().resolve()
+  episodes = _search_inputs(source)
+  many = len(episodes) > 1 or (source.is_dir() and not _motion_directory(source))
+  if args.clip is not None and many:
+    raise ValueError("--clip applies only to one named-joint motion directory")
+  initial = (
+    None
+    if args.initial_qpos is None
+    else np.load(args.initial_qpos, allow_pickle=False)
+  )
+  if many and args.nodes > 1:
+    jobs = [_search_job(args, source, episode, many, initial) for episode in episodes]
+    saved, failures = _run_search_parallel(args, jobs)
+    saved.sort()
+    failures.sort(key=lambda item: item["input"])
+    _report(
+      {
+        "nodes": args.nodes,
+        "output_directory": str(
+          Path(args.output).expanduser().resolve() if args.output else source / "joints"
+        ),
+        "outputs": saved,
+        "failures": failures,
+      }
+    )
+    return 2 if failures else 0
+  library = ConfigurationLibrary.load(args.library, robot)
+  saved, failures = [], []
+  with tqdm(
+    episodes,
+    desc="search",
+    unit="episode",
+    dynamic_ncols=True,
+    disable=len(episodes) == 1,
+  ) as episode_bar:
+    for index, episode in enumerate(episode_bar, start=1):
+      episode_bar.set_postfix_str(episode.name, refresh=False)
+      destination = _search_destination(source, episode, args.output, many=many).resolve()
+      if destination == episode.resolve():
+        raise ValueError(f"--output must differ from the input trajectory: {episode}")
+      try:
+        trajectory = resample_trajectory(
+          robot,
+          load_trajectory(episode, clip=None if many else args.clip),
+          fps=args.fps,
+        )
+        with tqdm(
+          total=len(trajectory["time_s"]),
+          desc=episode.name,
+          unit="frame",
+          leave=False,
+          dynamic_ncols=True,
+        ) as frame_bar:
+          result = search_trajectories(
+            robot,
+            trajectory,
+            library,
+            top_k=args.top_k,
+            candidates=args.candidates,
+            retrieval_count=args.retrieval_count,
+            beam_width=args.beam_width,
+            position_tolerance=args.position_tolerance,
+            orientation_tolerance=np.deg2rad(args.orientation_tolerance_deg),
+            initial_qpos=initial,
+            max_edge_evaluations=args.max_edge_evaluations,
+            progress=frame_bar.update,
+          )
+        save_npz(destination, result, force=args.force)
+      except (ValueError, RuntimeError, OSError) as error:
+        failures.append(
+          {"input": str(episode), "error": f"{type(error).__name__}: {error}"}
+        )
+        tqdm.write(
+          f"[{index}/{len(episodes)}] failed {episode.name}: {error}",
+          file=sys.stderr,
+        )
+        diagnostics = getattr(error, "diagnostics", None)
+        if diagnostics is not None and not many:
+          tqdm.write(json.dumps(diagnostics, allow_nan=False), file=sys.stderr)
+        continue
+      saved.append(str(destination))
+  if many:
+    report = {
+      "output_directory": str((Path(args.output).expanduser().resolve() if args.output else source / "joints")),
+      "outputs": saved,
+      "failures": failures,
+    }
+  elif saved:
+    report = {"output": saved[0], "metadata": metadata(read_npz(saved[0]))}
+  else:
+    report = {"output": None, "failures": failures}
+  _report(report)
+  if failures:
+    return 2
+  return 0
+
+
 def main(argv=None):
   args = _parser().parse_args(argv)
   try:
@@ -321,28 +526,8 @@ def main(argv=None):
       (out / "generation.json").write_text(json.dumps(status, indent=2) + "\n")
       return _report(status)
     if command == "search":
-      from omnik.omni_ik.data.search import resample_trajectory, search_trajectories
-
-      library = ConfigurationLibrary.load(args.library, robot)
-      trajectory = resample_trajectory(
-        robot, load_trajectory(args.input, clip=args.clip), fps=args.fps
-      )
-      result = search_trajectories(
-        robot,
-        trajectory,
-        library,
-        top_k=args.top_k,
-        candidates=args.candidates,
-        retrieval_count=args.retrieval_count,
-        beam_width=args.beam_width,
-        position_tolerance=args.position_tolerance,
-        orientation_tolerance=np.deg2rad(args.orientation_tolerance_deg),
-        initial_qpos=None
-        if args.initial_qpos is None
-        else np.load(args.initial_qpos, allow_pickle=False),
-        max_edge_evaluations=args.max_edge_evaluations,
-      )
-    elif command == "train-tokenizer":
+      return _run_search(args, robot)
+    if command == "train-tokenizer":
       from omnik.omni_ik.data.data import path_features
       from omnik.omni_ik.world_model.tokens import train_tokenizer
 

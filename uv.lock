@@ -1235,6 +1235,7 @@ source = { editable = "." }
 dependencies = [
     { name = "mjlab", extra = ["cu126"] },
     { name = "ruff" },
+    { name = "tqdm" },
     { name = "viser" },
     { name = "warp-lang", version = "1.19.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
     { name = "warp-lang", version = "1.19.0+cu12", source = { url = "https://github.com/NVIDIA/warp/releases/download/v1.19.0/warp_lang-1.19.0%2Bcu12-py3-none-manylinux_2_28_x86_64.whl" }, marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
@@ -1253,6 +1254,7 @@ dev = [
 requires-dist = [
     { name = "mjlab", extras = ["cu126"], editable = "../mjlab_research" },
     { name = "ruff", specifier = ">=0.14.10" },
+    { name = "tqdm", specifier = ">=4.67" },
     { name = "viser", specifier = ">=1.0.24" },
     { name = "warp-lang", marker = "platform_machine != 'x86_64' or sys_platform != 'linux'", specifier = ">=1.15" },
     { name = "warp-lang", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'", url = "https://github.com/NVIDIA/warp/releases/download/v1.19.0/warp_lang-1.19.0%2Bcu12-py3-none-manylinux_2_28_x86_64.whl" },

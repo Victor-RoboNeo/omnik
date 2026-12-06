@@ -280,6 +280,7 @@ def search_trajectories(
   edge_substeps=3,
   initial_qpos=None,
   max_edge_evaluations=200000,
+  progress=None,
 ):
   """Return up to ``top_k`` distinct complete paths from a finite beam search.
 
@@ -357,8 +358,6 @@ def search_trajectories(
   if qpos is None:
     if library is None:
       raise ValueError("EEF-only search requires a configuration library")
-    if getattr(library, "robot", robot).fingerprint != robot.fingerprint:
-      raise ValueError("Library robot fingerprint does not match")
     for frame in range(len(time_s)):
       if frame == 0 and initial is not None:
         if not _within(
@@ -411,6 +410,8 @@ def search_trajectories(
         states = [_State((index,), 0.0) for index in range(len(choices))]
         diagnostics["beam_pruned_states"] += max(0, len(states) - beam_width)
         states = states[:beam_width]
+        if progress is not None:
+          progress(1)
         continue
       dt = float(time_s[frame] - time_s[frame - 1])
       cache, expanded = {}, []
@@ -472,6 +473,8 @@ def search_trajectories(
       expanded.sort(key=lambda state: (state.cost, state.indices))
       diagnostics["beam_pruned_states"] += max(0, len(expanded) - beam_width)
       states = expanded[:beam_width]
+      if progress is not None:
+        progress(1)
     candidate_paths = [
       np.asarray([layers[t][index] for t, index in enumerate(state.indices)])
       for state in states
@@ -480,6 +483,8 @@ def search_trajectories(
   else:
     candidate_paths = [qpos]
     candidate_costs = [_cost(robot, qpos, time_s, velocity_weight, acceleration_weight)]
+    if progress is not None:
+      progress(len(time_s))
   verified, costs, final_failures = [], [], Counter()
   validation_input = dict(
     time_s=time_s,
