@@ -121,7 +121,7 @@ python -m omnik.omni_ik search \
   --library outputs/ik_gen/bi_home_library_200k.npz \
   --input datasets/umi_cloth_fold_test \
   --fps 30 \
-  --top-k 8 --candidates 16 --retrieval-count 16 --beam-width 64 \
+  --top-k 8 --candidates 32 --retrieval-count 16 --beam-width 64 \
   --nodes 16 \
   --position-tolerance 0.01 --orientation-tolerance-deg 2 \
   --max-edge-evaluations 200000
@@ -154,4 +154,126 @@ What the flags do:
 The output NPZ stacks one entry per path for `qpos`, `qvel`, `qacc`, `joint_pos`, `eef_poses`, `position_error_m`, and `orientation_error_rad`. `path_cost[P]` is the search cost. `time_s[T]` is the resampled clock. `metadata_json` records `returned_paths`, `requested_top_k`, and the tolerances.
 
 `ik_gen complete` is the single-path variant. It keeps the original timestamps, does not resample, and writes `qpos` with shape `[T, nq]`. Its `--candidates` flag is still only the per-frame seed count. Use `search` when one end-effector trajectory should produce several joint solutions.
+
+### Train
+
+Search writes the joint supervision. Training fits a controller that, at run time, reads an end-effector trajectory and the measured robot state and returns the next joint-position goal. The solved joints are the teacher, the tracking target, and the world-model action. They are not a network input, and this loop does not fit or consume a motion tokenizer.
+
+`--dataset` is the `joints/` directory from a folder search, passed with the same robot JSON. One NPZ is one source episode. `qpos` shaped `[P, T, nq]` is P candidate paths; `[T, nq]` is one path. Training cuts windows inside a single source and a single candidate, in memory, and does not write a `transitions.npz`. Point it at `joints/`, not at the raw UMI folder and not at one searched NPZ: a lone search file does not yet contain transition rows.
+
+Every file in that directory is a searched path for this robot on one fixed rate. The search above writes 30 Hz, and the rate is taken from each file's `time_s`. A path shorter than the requested window contributes no samples. If none are long enough, the command stops. The default world-model horizon of 8 needs 8 states on a path. A policy horizon of 32 needs 33 consecutive transitions. Twenty percent of source episodes are held out as whole episodes, seed 0. Every IK candidate of one episode stays in the same split. A directory with a single episode has no held-out split.
+
+#### World model
+
+The world model is a kinematic prior, not an actuator model. Each step it sees the current joint position in the neutral tangent chart, the current joint velocity, and the commanded next joint position. It predicts the velocity change. Position is integrated from that change, including ball and free joints.
+
+```bash
+python -m omnik.omni_ik train-world-model \
+  --dataset datasets/umi_cloth_fold_test/joints \
+  --robot-config src/omnik/ik_gen/examples/bi_home.json \
+  --output outputs/omni_ik/bi_home_cloth/world_model.pt \
+  --steps 1000 --batch-size 2048 --horizon 8 --num-batches 10 \
+  --hidden-dims 2048 2048 2048 \
+  --device cuda
+```
+
+- `--robot-config` is required for a trajectory directory and must be the JSON that searched these files. Names, kinematics, and the model fingerprint are checked against that JSON.
+- `--horizon` is the number of states in one autoregressive window. The loss scores the `horizon - 1` transitions in it, and each prediction is fed into the next step.
+- `--steps` is the number of learner updates. Each update draws `--num-batches` minibatches of `--batch-size`. The defaults are 1000, 10, and 2048.
+- `--hidden-dims` is the Dynamics MLP. The default is `2048 2048 2048`.
+- `--device` defaults to `cpu`.
+
+The command writes `world_model.pt` and `world_model.pt.metrics.json`. The metrics file has train and held-out tangent RMSE and joint-velocity RMSE over the full window. An existing output is left in place unless you pass `--force`.
+
+To continue a run, repeat the same command with `--resume outputs/omni_ik/bi_home_cloth/world_model.pt`. `--steps` is the new total, so a checkpoint saved at 1000 continues under `--steps 5000`. The dataset bytes, hidden size, horizon, batch size, num batches, and seed must match the checkpoint. Adding or rewriting a file under `joints/` changes the dataset hash and breaks resume.
+
+#### Policy
+
+The actor reads a short end-effector preview and the measured robot state, and it outputs the next joint-position goal in the same neutral tangent chart. Training rolls that goal out inside the world model. Held-out scoring executes the goal directly and compares the resulting wrists with the recorded targets.
+
+Keep this checkpoint in its own directory. Policy training also writes a refreshed `world_model.pt` beside the policy file. That file is the online copy. The `--world-model` path above has to remain the checkpoint whose dataset hash matches `joints/`.
+
+```bash
+python -m omnik.omni_ik train-policy \
+  --dataset datasets/umi_cloth_fold_test/joints \
+  --robot-config src/omnik/ik_gen/examples/bi_home.json \
+  --world-model outputs/omni_ik/bi_home_cloth/world_model.pt \
+  --output outputs/omni_ik/bi_home_cloth/policy/policy.pt \
+  --steps 1000 --batch-size 256 \
+  --num-envs 64 --wm-batch-size 128 \
+  --replay-ratio 16 --history-length 1 --trajectory-length 5 --horizon 32 \
+  --hidden-dims 2048 1024 512 256 \
+  --device cuda
+```
+
+- `--dataset` and `--robot-config` are the same pair used for the world model. The world-model checkpoint stores a hash of that dataset, so a policy trained on a different directory or on a later copy of `joints/` is rejected.
+- `--steps` counts control frames, not optimizer steps. Each frame advances `--num-envs` kinematic executions once. World-model and actor-critic updates are then taken from the replay. The log field `learner_updates` is the actor-update count.
+- `--trajectory-length` is the number of upcoming end-effector targets in one observation. The default is 5, which is 5/30 s after the search above. Frames past the end of an episode are masked.
+- `--history-length` is the number of robot states ending at the current frame. The default is 1.
+- `--horizon` is the imagined rollout length. The default is 32, so a training path needs 33 consecutive transitions. `--wm-horizon` defaults to 8 and must stay between 2 and `horizon + 1`.
+- `--num-envs`, `--batch-size`, and `--wm-batch-size` are per process. The defaults are 2048, 2048, and 1024. The command above lowers the first three so this cloth-fold subset can run on one GPU. A full run puts those three back to the defaults and raises `--steps`.
+- `--hidden-dims` is the actor MLP. The default is `2048 1024 512 256`.
+- `--replay-ratio` defaults to 16 and sets how many learner passes are drawn per collected control frame.
+
+On two GPUs, launch that same command under `torchrun`. `--batch-size`, `--wm-batch-size`, and `--num-envs` stay per rank:
+
+```bash
+python -m torch.distributed.run --standalone --nproc-per-node=2 \
+  -m omnik.omni_ik train-policy \
+  --dataset datasets/umi_cloth_fold_test/joints \
+  --robot-config src/omnik/ik_gen/examples/bi_home.json \
+  --world-model outputs/omni_ik/bi_home_cloth/world_model.pt \
+  --output outputs/omni_ik/bi_home_cloth/policy/policy.pt \
+  --steps 1000 --batch-size 256 \
+  --num-envs 64 --wm-batch-size 128 \
+  --replay-ratio 16 --history-length 1 --trajectory-length 5 --horizon 32 \
+  --hidden-dims 2048 1024 512 256 \
+  --device cuda
+```
+
+Writes, next to the policy checkpoint:
+
+- `policy.pt`, including the actor, critic, and the world model used to resume
+- `policy_best.pt`, replaced when held-out wrist tracking improves
+- `world_model.pt`, the world model after the online updates
+- `policy.pt.metrics.json`
+- `evaluations/step_XXXXXXXXX.json`
+
+A held-out wrist counts as reached inside 2 cm and 3°. Resume uses `--resume` on `policy.pt`, with `--steps` as the total control-frame count. Pass the original `--world-model` path again, not the refreshed `policy/world_model.pt` written beside the policy. The dataset bytes, that world-model file, the reward code, and the training flags stored in the checkpoint have to match.
+
+#### Infer
+
+Inference takes the end-effector trajectory and a measured initial `qpos`. It does not read the searched joint file or the world-model path. These relative episodes start at the home wrist pose, so the robot neutral state is a valid initial `qpos` for the processed UMI files:
+
+```bash
+python - <<'PY'
+import numpy as np
+from omnik.ik_gen import RobotModel
+
+robot = RobotModel("src/omnik/ik_gen/examples/bi_home.json")
+np.save("outputs/omni_ik/bi_home_cloth/initial_qpos.npy", robot.neutral)
+PY
+
+python -m omnik.omni_ik infer \
+  --robot src/omnik/ik_gen/examples/bi_home.json \
+  --policy outputs/omni_ik/bi_home_cloth/policy/policy.pt \
+  --input datasets/umi_cloth_fold_test/episode_000000.npz \
+  --initial-qpos outputs/omni_ik/bi_home_cloth/initial_qpos.npy \
+  --output outputs/omni_ik/bi_home_cloth/episode_000000_command.npz \
+  --device cuda
+```
+
+The input is resampled to the policy `dt` (1/30 s for this search). Command `t` is the joint position that should be reached at frame `t + 1`. `qpos_command` is that absolute MuJoCo `qpos`. `implied_qvel` is the velocity implied by ideally reaching the previous goal; it is a diagnostic, and the offline helper feeds each goal back as if it were reached. A hardware loop replaces that feedback with the measured state. Pass `--initial-qvel` when the measured velocity is known; otherwise it starts at zero.
+
+The same `joints/` directory can instead be exported and trained with the flow-matching controller in `src/omnik/ik_flow/README.md`. That trainer reads one transition NPZ, so build it first:
+
+```bash
+python -m omnik.omni_ik dataset \
+  --robot src/omnik/ik_gen/examples/bi_home.json \
+  --paths datasets/umi_cloth_fold_test/joints/*.npz \
+  --fps 30 \
+  --output outputs/omni_ik/bi_home_cloth/transitions.npz
+```
+
+For `bi_home.json` that file is 18 DOF: state history `[B, 10, 36]` and a 5-frame joint goal `[B, 5, 18]`. The flow README has the train, eval, and infer commands.
 

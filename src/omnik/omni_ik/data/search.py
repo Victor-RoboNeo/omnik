@@ -231,8 +231,16 @@ class _State:
   previous_dt: object = None
 
 
-def _cost(robot, qpos, time_s, velocity_weight, acceleration_weight):
-  total, previous_v, previous_dt = 0.0, None, None
+def _cost(
+  robot,
+  qpos,
+  time_s,
+  velocity_weight,
+  acceleration_weight,
+  previous_v=None,
+  previous_dt=None,
+):
+  total = 0.0
   for first, second, dt in zip(qpos[:-1], qpos[1:], np.diff(time_s), strict=True):
     velocity = robot.difference(first, second) / dt
     total += velocity_weight * float(velocity @ velocity) * dt
@@ -246,6 +254,61 @@ def _cost(robot, qpos, time_s, velocity_weight, acceleration_weight):
       )
     previous_v, previous_dt = velocity, dt
   return float(total)
+
+
+def _continue_candidates(
+  robot,
+  previous,
+  states,
+  target,
+  pmask,
+  omask,
+  position_tolerance,
+  orientation_tolerance,
+):
+  """Refine each reachable parent independently and retain its child links."""
+  choices, children, failures = [], {}, Counter()
+  for parent in dict.fromkeys(state.indices[-1] for state in states):
+    seed = np.asarray(previous[parent], dtype=float).copy()
+    children[parent] = []
+    if (pmask | omask).any():
+      q, info = robot.refine(
+        seed,
+        target,
+        pmask,
+        omask,
+        position_tolerance=position_tolerance,
+        orientation_tolerance=orientation_tolerance,
+        max_iterations=80,
+      )
+      if not info.get("success", False):
+        failures[str(info.get("reason", "refinement_failed"))] += 1
+        continue
+      q = np.asarray(q, dtype=float)
+    else:
+      # A missing target permits a hold, never a reset to an unrelated pose.
+      q = seed
+    okay, reason = robot.valid(q)
+    if not okay:
+      failures[str(reason)] += 1
+      continue
+    if not _within(
+      _errors(robot.fk(q), target, pmask, omask),
+      position_tolerance,
+      orientation_tolerance,
+    ):
+      failures["eef_tolerance"] += 1
+      continue
+    # Share only identical configurations: near-equal IK endpoints still have
+    # distinct edges and can straddle a strict EEF/velocity tolerance.
+    index = next(
+      (i for i, old in enumerate(choices) if np.array_equal(old, q)), None
+    )
+    if index is None:
+      index = len(choices)
+      choices.append(q.copy())
+    children[parent].append(index)
+  return choices, children, failures
 
 
 def _clock_metadata(trajectory, time_s):
@@ -279,6 +342,8 @@ def search_trajectories(
   acceleration_weight=0.05,
   edge_substeps=3,
   initial_qpos=None,
+  initial_qvel=None,
+  initial_previous_dt=None,
   max_edge_evaluations=200000,
   progress=None,
 ):
@@ -290,11 +355,16 @@ def search_trajectories(
   its cost integrates squared velocity and squared interior acceleration.
   Endpoints do not imply an unprovided at-rest boundary condition.
 
-  EEF-only inputs retrieve/refine a bounded number of candidate configurations
-  per frame. Entirely unconstrained frames use preceding candidates and at
-  most ``retrieval_count`` uniformly indexed library seeds. Existing qpos or
-  named joint inputs represent a prescribed path and produce at most one path.
+  EEF-only inputs retrieve/refine candidates at frame zero. Each later frame
+  refines only the reachable preceding solutions, preserving parent/child
+  links; no library or neutral-pose reset is used after initialization.
+  Entirely unconstrained frames hold each reachable preceding pose. Existing
+  qpos or named joint inputs represent a prescribed path and return at most one path.
   ``initial_qpos`` fixes frame zero. Limits default to robot.config values.
+  For overlapping sequential chunks, pass the last qpos as ``initial_qpos``
+  and the last interval velocity/duration as ``initial_qvel`` and
+  ``initial_previous_dt`` to check acceleration across the shared frame.
+  Independent calls never infer or cache a preceding chunk's state.
 
   The beam can prune feasible or lower-cost paths. This is neither all IK
   solutions nor a global continuous optimum. Every returned path is finally
@@ -346,6 +416,29 @@ def search_trajectories(
     okay, reason = robot.valid(initial)
     if not okay:
       raise ValueError(f"Invalid initial_qpos: {reason}")
+  previous_velocity, previous_dt = None, None
+  if (initial_qvel is None) != (initial_previous_dt is None):
+    raise ValueError("initial_qvel and initial_previous_dt must be provided together")
+  if initial_qvel is not None:
+    if initial is None:
+      raise ValueError("initial_qvel requires initial_qpos at the shared first frame")
+    previous_velocity = np.asarray(initial_qvel, dtype=float)
+    if (
+      previous_velocity.shape != (robot.model.nv,)
+      or not np.isfinite(previous_velocity).all()
+    ):
+      raise ValueError("initial_qvel has invalid shape or nonfinite values")
+    duration = np.asarray(initial_previous_dt, dtype=float)
+    if (
+      isinstance(initial_previous_dt, (bool, np.bool_))
+      or duration.ndim != 0
+      or not np.isfinite(duration)
+      or duration <= 0
+    ):
+      raise ValueError("initial_previous_dt must be a finite positive scalar")
+    previous_dt = float(duration)
+    if np.any(np.abs(previous_velocity) > velocity_limit + 1e-10):
+      raise ValueError("initial_qvel exceeds max_velocity")
   diagnostics = dict(
     candidate_counts=[],
     rejected_edges={},
@@ -359,6 +452,7 @@ def search_trajectories(
     if library is None:
       raise ValueError("EEF-only search requires a configuration library")
     for frame in range(len(time_s)):
+      children = None
       if frame == 0 and initial is not None:
         if not _within(
           _errors(robot.fk(initial), target[frame], pmask[frame], omask[frame]),
@@ -369,6 +463,17 @@ def search_trajectories(
             "initial_qpos does not satisfy frame zero; prepend a timed transition"
           )
         choices, failures = [initial.copy()], {}
+      elif frame > 0:
+        choices, children, failures = _continue_candidates(
+          robot,
+          layers[-1],
+          states,
+          target[frame],
+          pmask[frame],
+          omask[frame],
+          position_tolerance,
+          orientation_tolerance,
+        )
       elif (pmask[frame] | omask[frame]).any():
         choices, failures = _candidates(
           robot,
@@ -376,16 +481,15 @@ def search_trajectories(
           target[frame],
           pmask[frame],
           omask[frame],
-          layers[-1] if layers else [],
+          [],
           candidates,
           retrieval_count,
           position_tolerance,
           orientation_tolerance,
         )
       else:
-        # A constraint gap provides no new target. Keep a finite set of valid
-        # hold/library seeds; no target is invented across the gap.
-        seeds = list(layers[-1]) if layers else [robot.neutral]
+        # With no first-frame target, initialize a finite set of valid seeds.
+        seeds = [robot.neutral]
         rows = np.linspace(
           0, len(library.qpos) - 1, min(retrieval_count, len(library.qpos)), dtype=int
         )
@@ -402,12 +506,21 @@ def search_trajectories(
       diagnostics["candidate_counts"].append(len(choices))
       diagnostics["refinement_failures"][str(frame)] = dict(failures)
       if not choices:
+        diagnostics["stopped_at_frame"] = frame
+        message = (
+          f"No reachable parent could continue at frame {frame}"
+          if frame > 0
+          else "No feasible IK candidates at frame 0"
+        )
         raise TrajectorySearchError(
-          f"No feasible IK candidates at frame {frame}", diagnostics
+          message, diagnostics
         )
       layers.append(choices)
       if frame == 0:
-        states = [_State((index,), 0.0) for index in range(len(choices))]
+        states = [
+          _State((index,), 0.0, previous_velocity, previous_dt)
+          for index in range(len(choices))
+        ]
         diagnostics["beam_pruned_states"] += max(0, len(states) - beam_width)
         states = states[:beam_width]
         if progress is not None:
@@ -418,7 +531,8 @@ def search_trajectories(
       for state in states:
         previous_index = state.indices[-1]
         old = layers[frame - 1][previous_index]
-        for index, q in enumerate(choices):
+        for index in children[previous_index]:
+          q = choices[index]
           key = previous_index, index
           if key not in cache:
             if diagnostics["edge_evaluations"] >= max_edge_evaluations:
@@ -482,7 +596,12 @@ def search_trajectories(
     candidate_costs = [state.cost for state in states]
   else:
     candidate_paths = [qpos]
-    candidate_costs = [_cost(robot, qpos, time_s, velocity_weight, acceleration_weight)]
+    candidate_costs = [
+      _cost(
+        robot, qpos, time_s, velocity_weight, acceleration_weight,
+        previous_velocity, previous_dt,
+      )
+    ]
     if progress is not None:
       progress(len(time_s))
   verified, costs, final_failures = [], [], Counter()
@@ -496,6 +615,14 @@ def search_trajectories(
   )
   for path, cost in zip(candidate_paths, candidate_costs, strict=True):
     try:
+      if previous_velocity is not None and len(path) > 1:
+        first_dt = float(time_s[1] - time_s[0])
+        first_velocity = robot.difference(path[0], path[1]) / first_dt
+        boundary_acceleration = 2 * (first_velocity - previous_velocity) / (
+          first_dt + previous_dt
+        )
+        if np.any(np.abs(boundary_acceleration) > acceleration_limit + 1e-10):
+          raise ValueError("Shared-frame boundary exceeds max_acceleration")
       checked = complete_trajectory(
         robot,
         dict(validation_input, qpos=path),
@@ -564,6 +691,10 @@ def search_trajectories(
     candidates_per_frame=candidates,
     retrieval_count=retrieval_count,
     beam_width=beam_width,
+    candidate_generation="frame zero retrieval; then reachable-parent refinement only",
+    parent_child_links_preserved=True,
+    initial_velocity_boundary_checked=(previous_velocity is not None and len(time_s) > 1),
+    initial_previous_dt_s=previous_dt,
     finite_candidates_only=True,
     exhaustive_ik_solutions=False,
     global_optimum_certified=False,
@@ -576,7 +707,7 @@ def search_trajectories(
     dt_s=(dt if uniform else None),
     velocity_weight=float(velocity_weight),
     acceleration_weight=float(acceleration_weight),
-    objective="weighted integral squared interval velocity + squared centered interior acceleration",
+    objective="weighted integral squared interval velocity + squared centered acceleration; includes supplied incoming-velocity boundary",
     acceleration_checked_during_search=True,
     velocity_time_convention="qvel[0]=interval_qvel[0]; qvel[t>0]=interval_qvel[t-1]",
     interval_velocity_convention="interval_qvel[t]=difference(q[t],q[t+1])/dt; no terminal next frame",
