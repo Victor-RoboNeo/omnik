@@ -1,0 +1,46 @@
+[build-system]
+requires = ["uv_build>=0.8.19,<0.9.0"]
+build-backend = "uv_build"
+
+[project]
+name = "omnik"
+version = "0.1.0"
+description = "EEF trajectory to joint-position goals, trained with a differentiable world model."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.13,<3.14"
+# The cluster's NVIDIA 560 driver runs CUDA <= 12.6: CUDA 12 builds of torch and warp.
+dependencies = [
+    "mjlab[cu126]",
+    "warp-lang>=1.15",
+    "ruff>=0.14.10",
+    "viser>=1.0.24",
+]
+
+[tool.uv.sources]
+mjlab = { path = "../mjlab_research", editable = true }
+warp-lang = { url = "https://github.com/NVIDIA/warp/releases/download/v1.19.0/warp_lang-1.19.0%2Bcu12-py3-none-manylinux_2_28_x86_64.whl", marker = "sys_platform == 'linux' and platform_machine == 'x86_64'" }
+
+[tool.ruff]
+src = ["src"]
+indent-width = 2
+exclude = []
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B"]
+ignore = ["B011"]
+
+[tool.pyright]
+pythonVersion = "3.13"
+venvPath = "."
+venv = ".venv"
+include = ["src"]
+
+[dependency-groups]
+dev = [
+    "ipdb>=0.13.13",
+    "pre-commit>=4.2.0",
+    "pyright>=1.1.408",
+    "pytest>=9.0.2",
+]

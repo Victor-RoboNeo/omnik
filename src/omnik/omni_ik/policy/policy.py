@@ -1,0 +1,555 @@
+"""EEF-trajectory controller trained by the original SuperMimic loop.
+
+Persistent kinematic executions supply one online control frame per iteration.
+The original replay ratio schedules ten world-model minibatches, one BPTT actor
+update and the GAE critic updates. Actor imagination uses the learned world
+model, while direct heldout evaluation executes joint position goals exactly.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from datetime import timedelta
+from dataclasses import asdict, dataclass
+from pathlib import Path
+import time
+
+import numpy as np
+import torch
+from tensordict import TensorDict
+from torch import nn
+
+from omnik.learners.policy_learner import (
+  ActorCriticPolicyLearner,
+  ActorCriticPolicyLearnerCfg,
+)
+from omnik.models import MultiEncoderAE, build_mlp
+from omnik.utils.ratio import Ratio
+
+from omnik.omni_ik.data.data import ACTION_GOAL_LAYOUT, ACTION_GOAL_REFERENCE, KINEMATIC_ACTION_KIND, kinematics_spec, load_dataset
+from omnik.omni_ik.data.io import metadata
+from omnik.omni_ik.env.kinematics import DifferentiableKinematics
+from omnik.omni_ik.env.execution import JointGoalExecutor
+from omnik.omni_ik.runner.online_replay import BODY_FIELDS, IKPolicyCollector
+from omnik.omni_ik.policy.evaluation import evaluate_direct_policy, checkpoint_rank
+from omnik.omni_ik.runner import distributed as distributed_training
+from omnik.omni_ik.env.rollout_env import IKTrajectoryWorldModelEnv
+from omnik.omni_ik.runner.sequences import transition_windows
+from omnik.omni_ik.world_model.tokens import _restore_training_state, _save_checkpoint, _training_state
+from omnik.omni_ik.data.trajectory import dataset_trajectory_windows, trajectory_goal
+from omnik.omni_ik.world_model.world_model import _atomic_write, _sha256, load_world_model, split_by_clip
+
+
+@dataclass(frozen=True)
+class IKTaskSpec:
+  """TaskSpec structural interface without registering simulator/G1 tasks."""
+
+  name: str
+  goal_dim: int
+
+
+def _condition_signature(info):
+  return {
+    key: info.get(key)
+    for key in (
+      "eef_names",
+      "eef_target_layout",
+    )
+  }
+
+
+class TrajectoryPolicy(nn.Module):
+  """Predict normalized next-cycle joint position goals from EEF trajectories."""
+
+  def __init__(self, spec):
+    super().__init__()
+    self.spec = dict(spec)
+    nv = spec["nv"]
+    trajectory_dim = spec["trajectory_length"] * (spec["eef_goal_dim"] + 1)
+    tasks = [
+      IKTaskSpec(name="motion", goal_dim=2 * nv),
+      IKTaskSpec(name="trajectory", goal_dim=trajectory_dim + 2 * nv),
+    ]
+    self.actor = MultiEncoderAE(
+      obs_dim=2 * nv,
+      action_dim=nv,
+      task_specs=tasks,
+      slot_mix={"motion": 0.5, "trajectory": 0.5},
+      latent_dim=spec["latent_dim"],
+      hidden_dims=tuple(spec["hidden_dims"]),
+      latent_bc_weight=spec["latent_bc_weight"],
+      history_length=spec["history_length"],
+    )
+
+  def forward(self, history, trajectory=None, trajectory_mask=None, motion_goal=None):
+    if isinstance(history, TensorDict):
+      return self.actor(history)
+    if trajectory is None or trajectory.shape != (
+      history.shape[0], self.spec["trajectory_length"], self.spec["eef_goal_dim"]
+    ):
+      raise ValueError("trajectory must have shape [B,trajectory_length,eef_goal_dim]")
+    if trajectory_mask is None:
+      trajectory_mask = trajectory.new_ones(trajectory.shape[:2])
+    if trajectory_mask.shape != trajectory.shape[:2]:
+      raise ValueError("trajectory_mask must have shape [B,trajectory_length]")
+    if motion_goal is None:
+      self.actor.set_slot_mix({"motion": 0.0, "trajectory": 1.0})
+      motion_goal = history[:, -1]
+    else:
+      self.actor.set_slot_mix({"motion": 0.5, "trajectory": 0.5})
+    observations = TensorDict(
+      {
+        "history": history,
+        "goal_motion": motion_goal,
+        "goal_trajectory": trajectory_goal(trajectory, trajectory_mask, history[:, -1]),
+      },
+      batch_size=[history.shape[0]],
+      device=history.device,
+    )
+    return self.actor(observations)
+
+  def auxiliary_loss(self):
+    return self.actor.auxiliary_loss()
+
+  def auxiliary_stats(self):
+    return self.actor.auxiliary_stats()
+
+
+def _history(data, length):
+  state = np.asarray(data["state"], np.float32)
+  candidates = np.asarray(data.get("candidate_id", np.zeros(len(state), dtype=int)))
+  lookup = {
+    (str(source), int(candidate), int(index)): row
+    for row, (source, candidate, index) in enumerate(
+      zip(data["clip_id"], candidates, data["transition_index"], strict=True)
+    )
+  }
+  output = np.empty((len(state), length, state.shape[1]), np.float32)
+  for row, (source, candidate, index) in enumerate(
+    zip(data["clip_id"], candidates, data["transition_index"], strict=True)
+  ):
+    for h in range(length):
+      previous = max(0, int(index) - (length - 1 - h))
+      old = lookup.get((str(source), int(candidate), previous), row)
+      output[row, h] = state[old]
+  return output
+
+
+def train_inverse_policy(
+  dataset_path, output, *, world_model, steps=1000, batch_size=2048,
+  device="cpu", history_length=1, trajectory_length=5, latent_dim=32,
+  hidden_dims=(2048, 1024, 512, 256), latent_bc_weight=0.1, lr=2e-4,
+  horizon=32, num_batches=1, seed=0, force=False, resume=None,
+  save_interval=1000, robot_config=None, wm_horizon=8, replay_capacity=1000,
+  num_envs=2048, wm_batch_size=1024, wm_num_batches=10, replay_ratio=16.0,
+):
+  """Original SuperMimic collection/Ratio/WM/actor-critic loop for EEF tasks.
+
+  ``steps`` counts physical control frames. Each rank advances ``num_envs``
+  persistent kinematic environments once, then the original replay ratio
+  determines learner events. Actor imagination uses the learned world model.
+  """
+  from omnik.learners.wm_learner import WorldModelLearner, WorldModelLearnerCfg
+  from importlib import import_module
+  reward_module = import_module("omnik.utils.tracking_reward")
+  if int(os.environ.get("WORLD_SIZE", "1")) > 1 and not torch.distributed.is_initialized():
+    if torch.device(device).type == "cuda":
+      device = f"cuda:{int(os.environ['LOCAL_RANK'])}"
+      torch.cuda.set_device(device)
+    torch.distributed.init_process_group(
+      "nccl" if torch.device(device).type == "cuda" else "gloo",
+      timeout=timedelta(minutes=30),
+    )
+  rank, world_size = distributed_training.rank(), distributed_training.world_size()
+  compilation = {
+    "individual_torch_compile": os.environ.get("TORCH_COMPILE_DISABLE", "0") != "1",
+    "optimizer_capture": False,
+  }
+  if torch.device(device).type == "cuda":
+    compilation = distributed_training.configure_compilation()
+  distributed_training.install_global_return_sampler()
+
+  output = Path(output).expanduser()
+  metrics_path = Path(str(output) + ".metrics.json")
+  best_path = output.with_name(output.stem + "_best.pt")
+  wm_output = output.with_name("world_model.pt")
+  same_resume = resume is not None and Path(resume).expanduser().resolve() == output.resolve()
+  if not force and not same_resume and (output.exists() or metrics_path.exists()):
+    raise FileExistsError(output)
+  if min(steps, batch_size, num_batches, save_interval, history_length, trajectory_length,
+         num_envs, wm_batch_size, wm_num_batches, replay_capacity) < 1:
+    raise ValueError("Training steps, batch sizes and save interval must be positive")
+  if horizon < 1:
+    raise ValueError("Policy horizon must be positive")
+  wm_horizon = min(8, horizon + 1) if wm_horizon is None else int(wm_horizon)
+  if not 2 <= wm_horizon <= horizon + 1:
+    raise ValueError("WM horizon must contain between 2 and horizon+1 states")
+  data = load_dataset(dataset_path, robot_config=robot_config)
+  info = metadata(data)
+  if robot_config is not None:
+    from omnik.ik_gen.kinematics import RobotModel
+    robot = RobotModel(robot_config)
+    if robot.fingerprint != info["model_fingerprint"] or list(robot.eef_names) != info["eef_names"]:
+      raise ValueError("Robot configuration differs from the dataset robot/EEFs")
+    info["kinematics"] = kinematics_spec(robot)
+  if "end_effectors" not in info["kinematics"]:
+    raise ValueError("Exact TCP evaluation needs EEF kinematics; supply --robot-config")
+  nv = data["state"].shape[-1] // 2
+  if np.asarray(data["token_context"]).shape != (len(data["state"]), 0):
+    raise ValueError("Rebuild transitions without joint-answer context")
+  dynamics, saved = load_world_model(world_model, device=device)
+  wm_spec = saved["model_spec"]
+  if (wm_spec["token_dim"] != 0 or wm_spec["action_dim"] != nv
+      or wm_spec["nv"] != nv or wm_spec["action_input_kind"] != KINEMATIC_ACTION_KIND
+      or wm_spec.get("action_layout") != ACTION_GOAL_LAYOUT
+      or wm_spec.get("action_reference") != ACTION_GOAL_REFERENCE
+      or not np.isclose(wm_spec["dt"], info["dt"])
+      or wm_spec["substep_coeff"] != 1.0
+      or saved["provenance"]["dataset_sha256"] != _sha256(dataset_path)):
+    raise ValueError("World model must use this dataset and kinematic joint-goal actions")
+  spec = {
+    "input_kind": "eef_trajectory_and_robot_history", "nv": nv,
+    "eef_goal_dim": data["eef_target"].shape[1], "history_length": history_length,
+    "trajectory_length": trajectory_length,
+    "trajectory_layout": "next_eef_targets,valid_mask,current_robot_state",
+    "latent_dim": latent_dim, "hidden_dims": list(hidden_dims),
+    "latent_bc_weight": latent_bc_weight, "dt": float(info["dt"]),
+    "model_fingerprint": info["model_fingerprint"],
+    "command_semantics": "joint_position_goal", "action_layout": ACTION_GOAL_LAYOUT,
+    "action_reference": ACTION_GOAL_REFERENCE,
+    "action_scale": wm_spec["action_scale"], "action_offset": wm_spec["action_offset"],
+    "kinematics": info["kinematics"],
+    "training_execution": "learned_world_model_imagined_rollout",
+    **_condition_signature(info),
+  }
+  torch.manual_seed(seed)
+  rng = np.random.default_rng(seed + 1000003 * rank)
+  train, heldout, split = split_by_clip(data["clip_id"], seed=seed)
+  train_windows = transition_windows(data, train, horizon + 1)
+  heldout_windows = transition_windows(data, heldout, horizon + 1)
+  tensors = {key: torch.as_tensor(data[key], dtype=torch.float32, device=device)
+             for key in ["state", "next_state"]}
+  trajectories, trajectory_masks = dataset_trajectory_windows(data, trajectory_length)
+  tensors["trajectory"] = torch.as_tensor(trajectories, device=device)
+  tensors["trajectory_mask"] = torch.as_tensor(trajectory_masks, device=device)
+  histories = torch.as_tensor(_history(data, history_length), device=device)
+  policy = TrajectoryPolicy(spec).to(device)
+  representation = dynamics._apply_prediction.__self__
+  executor = JointGoalExecutor.from_model_spec(wm_spec).to(device)
+  kinematics = DifferentiableKinematics(info["kinematics"]).to(device)
+  env = IKTrajectoryWorldModelEnv(dynamics, representation, kinematics,
+                                  history_length=history_length, executor=executor)
+  critic_spec = {
+    "input_kind": "robot_state_and_motion_goal", "input_dim": 4 * nv,
+    "hidden_dims": [256, 128], "output_dim": 1,
+    "observation_layout": "current_robot_state,next_reference_robot_state",
+    "terminal_goal": "next_reference_robot_state",
+  }
+  critic = build_mlp(4 * nv, (256, 128), output_dim=1).to(device)
+  cfg = ActorCriticPolicyLearnerCfg(lr=lr, batch_size=batch_size,
+                                   horizon=horizon, num_batches=num_batches)
+  learner = ActorCriticPolicyLearner(policy, critic, env, cfg, device=device)
+  wm_cfg = WorldModelLearnerCfg(lr=lr, batch_size=wm_batch_size,
+                               horizon=wm_horizon, num_batches=wm_num_batches)
+  wm_learner = WorldModelLearner(dynamics, representation, wm_cfg, device=device)
+  # The upstream motion library caches reference body poses. Match that once
+  # here instead of recomputing FK for B x (horizon+2) targets every update.
+  reference_bodies = {}
+  with torch.no_grad():
+    for name in ("state", "next_state"):
+      parts = [[] for _ in BODY_FIELDS]
+      for chunk in tensors[name].split(2048):
+        for values, value in zip(parts, env._body_state(chunk), strict=True):
+          values.append(value)
+      reference_bodies[name] = TensorDict(
+        {key: torch.cat(values, 0) for key, values in zip(BODY_FIELDS, parts, strict=True)},
+        batch_size=[len(tensors[name])], device=device)
+  train_window_tensor = torch.as_tensor(train_windows, dtype=torch.long, device=device)
+  timeline_rows = transition_windows(data, train, 1)[:, 0]
+  candidates = np.asarray(data.get("candidate_id", np.zeros(len(data["state"]), dtype=int)))
+  timeline_keys = [(str(data["clip_id"][row]), int(candidates[row]),
+                    int(data["transition_index"][row])) for row in timeline_rows]
+  timeline_lookup = {key: frame for frame, key in enumerate(timeline_keys)}
+  next_frames = [timeline_lookup.get((source, candidate, frame + 1), -1)
+                 for source, candidate, frame in timeline_keys]
+  timeline = torch.as_tensor(timeline_rows, dtype=torch.long, device=device)
+  following = torch.as_tensor(next_frames, dtype=torch.long, device=device)
+  torch.manual_seed(seed + 1000003 * rank)
+  collector = IKPolicyCollector(policy, executor, kinematics, tensors, histories,
+    train_window_tensor, reference_bodies, timeline=timeline, following=following,
+    body_state=env._body_state,
+    num_envs=num_envs, buffer_size=replay_capacity,
+    dt=representation.dt, action_noise=cfg.noise, termination_softness=env.termination_softness)
+  replay = collector.replay
+  optimizers = [*learner.actor_optimizers, *learner.critic_optimizers, *wm_learner.optimizers]
+  reward_path = Path(reward_module.__file__)
+  provenance = {"dataset_sha256": _sha256(dataset_path),
+                "world_model_sha256": _sha256(world_model),
+                "reward_sha256": _sha256(reward_path)}
+  training_config = {
+    "learner": asdict(cfg), "learner_type": "ActorCriticPolicyLearner",
+    "critic": critic_spec, "world_model_learner": asdict(wm_cfg),
+    "execution": spec["training_execution"], "replay_capacity": replay_capacity,
+    "replay_layout": "original_per_environment_time_ring", "seed": seed,
+    "collection_steps_per_iteration": 1, "num_envs_per_rank": num_envs,
+    "replay_ratio": replay_ratio, "step_unit": "physical_control_step",
+    "sampling_mode": "return", "return_sampler": asdict(collector.sampler.cfg),
+    "collection_slot_mix": {"motion": .5, "trajectory": .5},
+    "motion_branch_privileged_training_only": True,
+    "reset_timeline": "complete_train_trajectories",
+    "actor_start_sampling": "online_replay_frames_with_unpadded_future_goal_window",
+    "return_sampler_bin_seconds": 0.2,
+    "compilation": compilation,
+    "resume_semantics": "restore_models_optimizers_normalizers_sampler_rng_rebuild_environment_replay",
+    "distributed": {"world_size": world_size, "batch_size_per_rank": batch_size,
+                    "global_batch_size": batch_size * world_size},
+    "evaluation": {"position_tolerance_m": 0.02, "orientation_tolerance_deg": 3.0,
+                   "input": "eef_only", "split": "complete_heldout_source_paths"},
+  }
+  start_step, wm_update_steps, learner_updates = 0, 0, 0
+  best_state = {"step": None, "rank": None, "metrics": None}
+  if resume is not None:
+    checkpoint = torch.load(Path(resume).expanduser(), map_location=device, weights_only=True)
+    if checkpoint["spec"] != spec or checkpoint["provenance"] != provenance:
+      raise ValueError("Resume checkpoint robot, data, reward or initial WM differs")
+    if checkpoint["training_config"] != training_config:
+      raise ValueError("Resume training configuration differs")
+    policy.load_state_dict(checkpoint["state_dict"], strict=True)
+    critic.load_state_dict(checkpoint["critic_state_dict"], strict=True)
+    dynamics.load_state_dict(checkpoint["world_model_state_dict"], strict=True)
+    local_checkpoint = checkpoint
+    if world_size > 1:
+      local_state = checkpoint["distributed_rank_states"][rank]
+      local_checkpoint = {**checkpoint, "training_state": local_state["training_state"]}
+    best_state = checkpoint["best_state"]
+    collector.load_sampler_state_dict(checkpoint["return_sampler_state_dict"])
+    wm_update_steps = int(checkpoint["wm_update_steps"])
+    learner_updates = int(checkpoint["learner_updates"])
+    start_step = _restore_training_state(local_checkpoint, optimizers, rng)
+    if steps < start_step:
+      raise ValueError("--steps is the total target and is below the resumed step")
+
+  def start_batch(windows, count, *, online=None):
+    if online is None:
+      rows = torch.as_tensor(windows[rng.choice(len(windows), size=count, replace=True)],
+                             dtype=torch.long, device=device)
+      first = rows[:, 0]
+      state, history = tensors["state"][first], histories[first]
+      previous = collector._state_action(state)
+    else:
+      frame, history = online
+      rows = train_window_tensor[collector.actor_window_by_frame[frame["motion_time"]]]
+      first = rows[:, 0]
+      state, previous = frame["state"], frame["prev_action"]
+    masks = tensors["trajectory_mask"][rows]
+    bodies = torch.cat([reference_bodies["state"][first][:, None],
+                        reference_bodies["next_state"][rows]], dim=1)
+    return TensorDict({
+      "state": state, "history": history,
+      "reference_state": torch.cat([tensors["state"][first, None], tensors["next_state"][rows]], dim=1),
+      "reference_bodies": bodies,
+      "trajectory": tensors["trajectory"][rows], "trajectory_mask": masks,
+      "prev_action": previous,
+    }, batch_size=[count], device=device)
+
+  @torch.no_grad()
+  def refresh_normalization(fresh):
+    # rsl-rl's normalizers already synchronize sufficient statistics over ranks.
+    wm_learner.update_normalization(fresh["state"], fresh["action"])
+    policy.actor.train()
+    policy.actor.update_normalization(fresh["actor_inputs"])
+
+  def cpu_state(module):
+    return {key: value.detach().cpu() for key, value in module.state_dict().items()}
+
+  def direct_evaluation():
+    # Evaluation has its own complete heldout paths and must not perturb any
+    # training RNG, normalization statistics, or actor task routing.
+    state = _training_state(0, rng)
+    try:
+      rows = heldout if len(heldout) else train
+      metrics = evaluate_direct_policy(policy, kinematics, executor, data, rows,
+        batch_size=min(batch_size, 128), trajectory_windows=trajectories,
+        trajectory_masks=trajectory_masks)
+      metrics["split"] = "heldout" if len(heldout) else "train_no_heldout_available"
+      return metrics
+    finally:
+      torch.set_rng_state(state["torch_rng_state"].cpu())
+      if state["cuda_rng_state_all"]:
+        torch.cuda.set_rng_state_all([x.cpu() for x in state["cuda_rng_state_all"]])
+      rng.bit_generator.state = state["numpy_rng_state"]
+
+  def save_checkpoint(completed_step, metrics, training_state=None):
+    nonlocal last_saved_updates
+    last_saved_updates = learner_updates
+    local_state = {
+      "training_state": _training_state(completed_step, rng) if training_state is None else training_state,
+    }
+    rank_states = None
+    if world_size > 1:
+      rank_states = [None] * world_size
+      torch.distributed.all_gather_object(rank_states, local_state)
+      if rank != 0:
+        torch.distributed.barrier()
+        return metrics
+    direct = direct_evaluation()
+    evaluation_rank = list(checkpoint_rank(direct))
+    improved = best_state["rank"] is None or tuple(evaluation_rank) > tuple(best_state["rank"])
+    if improved:
+      best_state.update(step=completed_step, rank=evaluation_rank, metrics=direct)
+    metrics = {**metrics, "direct_eef_eval": direct, "best_step": best_state["step"],
+               "wm_update_steps": wm_update_steps, "learner_updates": learner_updates,
+               "physical_control_step": completed_step, "step_unit": "physical_control_step",
+               "elapsed_s": time.monotonic() - started,
+               "replay_transitions": replay.num_transitions * num_envs}
+    checkpoint = {
+      "format": "omniik-trajectory-joint-goal-policy-v2", "spec": spec,
+      "state_dict": cpu_state(policy), "critic_spec": critic_spec,
+      "critic_state_dict": cpu_state(critic), "world_model_state_dict": cpu_state(dynamics),
+      "optimizer_state_dicts": [optimizer.state_dict() for optimizer in optimizers],
+      "optimizer_groups": {"actor": len(learner.actor_optimizers),
+        "critic": len(learner.critic_optimizers), "world_model": len(wm_learner.optimizers)},
+      "learner_cfg": asdict(cfg), "world_model_spec": wm_spec,
+      "world_model_learner_cfg": asdict(wm_cfg),
+      "return_sampler_state_dict": collector.sampler_state_dict(),
+      "learner_updates": learner_updates, "wm_update_steps": wm_update_steps,
+      "best_state": dict(best_state), "metrics": metrics, "provenance": provenance,
+      "training_config": training_config,
+      "training_state": local_state["training_state"],
+    }
+    if rank_states is not None:
+      checkpoint["distributed_rank_states"] = rank_states
+    _save_checkpoint(output, checkpoint, force=True)
+    if improved:
+      _save_checkpoint(best_path, checkpoint, force=True)
+    # The complete resumable training state lives in the policy checkpoint.
+    # Export a paired inference WM without stale offline optimizer/RNG fields.
+    refreshed_wm = {
+      "format": saved["format"], "model_spec": wm_spec,
+      "state_dict": cpu_state(dynamics), "provenance": saved["provenance"],
+      "metrics": {"steps": completed_step, "stage": "online_policy_execution_refresh",
+                  "source": "canonical_kinematic_joint_goal_executor", "physical_dynamics": False},
+      "online_training": {"policy_checkpoint": str(output), "wm_update_steps": wm_update_steps,
+                          "resume_from_policy_checkpoint": True},
+    }
+    _atomic_write(wm_output, lambda stream: torch.save(refreshed_wm, stream))
+    _atomic_write(metrics_path, lambda stream: stream.write(json.dumps(metrics, indent=2).encode("utf-8")))
+    evaluation_path = output.parent / "evaluations" / f"step_{completed_step:09d}.json"
+    _atomic_write(evaluation_path, lambda stream: stream.write(json.dumps(direct, indent=2).encode("utf-8")))
+    if world_size > 1:
+      torch.distributed.barrier()
+    return metrics
+
+  final_update = {} if resume is None else checkpoint["metrics"].get("final_update", {})
+  should_train = Ratio(num_envs / wm_cfg.num_batches / wm_cfg.batch_size
+                       / wm_cfg.horizon * replay_ratio)
+  if start_step:
+    should_train(start_step - 1)
+  started = time.monotonic()
+  last_saved_updates = -1
+  if rank == 0:
+    print(json.dumps({"stage": "policy_started", "world_size": world_size,
+      "batch_size_per_rank": batch_size, "global_batch_size": batch_size * world_size,
+      "num_envs_per_rank": num_envs, "global_num_envs": num_envs * world_size,
+      "wm_batch_size_per_rank": wm_batch_size, "wm_num_batches": wm_num_batches,
+      "learner_events_per_control_step": should_train._ratio, "compilation": compilation,
+      "step_unit": "physical_control_step", "start_step": start_step,
+      "learner_updates": learner_updates, "target_steps": steps, "device": str(device)}), flush=True)
+  for step in range(start_step, steps):
+    fresh = collector.step()
+    refresh_normalization(fresh)
+    for _ in range(should_train(step)):
+      if replay.num_transitions < wm_horizon:
+        continue
+      try:
+        wm_batches = [collector.wm_batch(wm_batch_size, wm_horizon)
+                      for _ in range(wm_num_batches)]
+        actor_starts = [start_batch(train_windows, batch_size,
+          online=collector.actor_frames(batch_size, history_length)) for _ in range(num_batches)]
+        available = True
+      except RuntimeError as error:
+        if "no valid sequences" not in str(error) and "no eligible current frames" not in str(error):
+          raise
+        available = False
+      flag = torch.tensor(int(available), device=device)
+      if world_size > 1:
+        torch.distributed.all_reduce(flag, op=torch.distributed.ReduceOp.MIN)
+      if not flag.item():
+        continue
+      wm_stats = {key: value.detach().clone() for key, value in wm_learner.update(wm_batches).items()}
+      wm_update_steps += wm_num_batches
+      final_update = learner.update(actor_starts)
+      learner_updates += 1
+      final_update = {**final_update, **{f"WM/{key}": value for key, value in wm_stats.items()}}
+      finite = torch.stack([torch.isfinite(value).all() for value in final_update.values()]).all().int()
+      if world_size > 1:
+        torch.distributed.all_reduce(finite, op=torch.distributed.ReduceOp.MIN)
+      if not finite.item():
+        raise FloatingPointError("Nonfinite learner metrics on at least one rank")
+      final_update = distributed_training.mean_stats(final_update)
+    if ((step + 1) % save_interval == 0 or step + 1 == steps
+        or (learner_updates == 1 and last_saved_updates != learner_updates)):
+      if not learner_updates:
+        continue
+      progress = {"steps": step + 1, "target_steps": steps, "status": "running",
+                  "final_update": {key: float(value) for key, value in final_update.items()}}
+      progress = save_checkpoint(step + 1, progress)
+      if rank == 0:
+        print(json.dumps({"stage": "policy", **progress}), flush=True)
+    elif rank == 0 and (step + 1) % 100 == 0:
+      print(json.dumps({"stage": "policy_progress", "steps": step + 1,
+        "physical_control_step": step + 1, "learner_updates": learner_updates,
+        "wm_update_steps": wm_update_steps, "elapsed_s": time.monotonic() - started,
+        "step_unit": "physical_control_step", "target_steps": steps,
+        "final_update": {key: float(value) for key, value in final_update.items()}}), flush=True)
+  final_training_state = _training_state(steps, rng)
+  policy.eval()
+  policy.actor.set_slot_mix({"motion": 0.0, "trajectory": 1.0})
+
+  def evaluate(windows):
+    if not len(windows):
+      return None
+    with torch.no_grad():
+      obs = env.reset(start_batch(windows, min(batch_size, len(windows))))
+      rewards, positions, velocities = [], [], []
+      for frame in range(horizon):
+        obs, reward, _ = env.step(policy(obs))
+        error = env.rep_state - env.reference_state[:, frame + 1]
+        rewards.append(reward); positions.append(error[:, :nv].square()); velocities.append(error[:, nv:].square())
+      return {"return": float(torch.stack(rewards).sum(0).mean()),
+              "reward_per_second": float(torch.stack(rewards).mean() / representation.dt),
+              "position_rmse": float(torch.stack(positions).mean().sqrt()),
+              "velocity_rmse": float(torch.stack(velocities).mean().sqrt())}
+
+  metrics = {
+    "backend": "omnik.models.MultiEncoderAE",
+    "method": "original_actor_critic_online_world_model_imagination",
+    "learner": "omnik.learners.policy_learner.ActorCriticPolicyLearner",
+    "steps": steps, "resumed_from_step": start_step, "steps_this_run": steps - start_step,
+    "status": "completed", "horizon": horizon, "num_batches": num_batches,
+    "gamma": cfg.gamma, "gae_lambda": cfg.lam, "critic": critic_spec,
+    "train_windows": len(train_windows), "heldout_windows": len(heldout_windows),
+    "final_update": {key: float(value) for key, value in final_update.items()},
+    "train_rollout": evaluate(train_windows), "heldout_rollout": evaluate(heldout_windows),
+    "world_model_frozen": False, "world_model_frozen_during_actor_update": True,
+    "execution": spec["training_execution"], "split": split,
+    "command_semantics": spec["command_semantics"], "input_kind": spec["input_kind"],
+    "trajectory_length": trajectory_length, "joint_answer_context": False,
+  }
+  return save_checkpoint(steps, metrics, final_training_state)
+
+def load_inverse_policy(path, *, device="cpu"):
+  saved = torch.load(path, map_location="cpu", weights_only=True)
+  if (
+    saved.get("format") != "omniik-trajectory-joint-goal-policy-v2"
+    or saved.get("spec", {}).get("command_semantics") != "joint_position_goal"
+    or saved.get("spec", {}).get("action_layout") != ACTION_GOAL_LAYOUT
+  ):
+    raise ValueError(
+      "This controller requires a newly trained trajectory joint-position-goal checkpoint"
+    )
+  model = TrajectoryPolicy(saved["spec"]).to(device)
+  model.load_state_dict(saved["state_dict"], strict=True)
+  model.actor.set_slot_mix({"motion": 0.0, "trajectory": 1.0})
+  return model.eval(), saved

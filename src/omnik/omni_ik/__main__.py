@@ -1,0 +1,497 @@
+"""Offline IK supervision → SuperMimic EEF-trajectory to joint controller."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+os.environ.setdefault("MUJOCO_GL", "disable")
+
+import numpy as np
+
+from omnik.ik_gen import ConfigurationLibrary, RobotModel, build_library
+from omnik.ik_gen.trajectory import load_trajectory
+
+from omnik.omni_ik.data.io import metadata, read_npz, save_npz
+
+
+def _report(value):
+  print(json.dumps(value, indent=2, allow_nan=False), flush=True)
+
+
+def _parser():
+  parser = argparse.ArgumentParser(description=__doc__)
+  commands = parser.add_subparsers(dest="command", required=True)
+  prepare = commands.add_parser(
+    "prepare", help="Compile URDF/MJCF and create explicit robot config"
+  )
+  prepare.add_argument("--model", required=True)
+  prepare.add_argument("--output", required=True)
+  prepare.add_argument(
+    "--options",
+    help="JSON object: end_effectors, active_joints, joint_ranges, package_map, etc.",
+  )
+  build = commands.add_parser(
+    "build", help="Build a finite multi-configuration workspace library"
+  )
+  build.add_argument("--samples", type=int, default=200000)
+  build.add_argument("--seed", type=int, default=0)
+  generate = commands.add_parser(
+    "generate", help="Generate individually validated smooth synthetic motion clips"
+  )
+  generate.add_argument("--library", required=True)
+  generate.add_argument("--clips", type=int, default=8)
+  generate.add_argument("--frames", type=int, default=61)
+  generate.add_argument("--motion-scale", type=float, default=0.08)
+  generate.add_argument("--seed", type=int, default=0)
+  search = commands.add_parser(
+    "search", help="Resample and search a finite set of verified candidate paths"
+  )
+  search.add_argument("--input", required=True)
+  search.add_argument("--library", required=True)
+  search.add_argument("--clip", type=int)
+  search.add_argument("--top-k", type=int, default=8)
+  search.add_argument("--candidates", type=int, default=12)
+  search.add_argument("--retrieval-count", type=int, default=48)
+  search.add_argument("--beam-width", type=int, default=64)
+  search.add_argument("--max-edge-evaluations", type=int, default=200000)
+  search.add_argument("--position-tolerance", type=float, default=0.01)
+  search.add_argument("--orientation-tolerance-deg", type=float, default=2.0)
+  search.add_argument(
+    "--initial-qpos", help="Explicit finite qpos[nq] NPY hard anchor for first frame"
+  )
+  tokenizer = commands.add_parser(
+    "train-tokenizer", help="Fit a new temporal VQ codebook from IK paths"
+  )
+  tokenizer.add_argument("--paths", nargs="+", required=True)
+  tokenizer.add_argument("--chunk-size", type=int, default=8)
+  tokenizer.add_argument("--latent-dim", type=int, default=32)
+  tokenizer.add_argument("--codebook-size", type=int, default=128)
+  encode = commands.add_parser(
+    "encode", help="Encode candidate paths into per-DOF discrete tokens"
+  )
+  encode.add_argument("--paths", required=True)
+  encode.add_argument("--tokenizer", required=True)
+  dataset = commands.add_parser(
+    "dataset", help="Build clip-safe fixed-rate kinematic-prior transitions"
+  )
+  dataset.add_argument("--paths", nargs="+", required=True)
+  physics = commands.add_parser(
+    "collect-dynamics",
+    help="Collect actual MuJoCo PD-force responses without teleporting",
+  )
+  physics.add_argument("--paths", required=True)
+  physics.add_argument("--actuated-joints", nargs="+", required=True)
+  physics.add_argument("--kp", type=float, default=50.0)
+  physics.add_argument("--kd", type=float, default=5.0)
+  physics.add_argument("--force-limit", type=float, default=40.0)
+  physics.add_argument("--substeps", type=int, default=10)
+  merge = commands.add_parser(
+    "merge", help="Merge compatible transition files by source clip"
+  )
+  merge.add_argument("--input", nargs="+", required=True)
+  wm = commands.add_parser(
+    "train-world-model", help="Train SuperMimic Dynamics on a full-trajectory directory or transition NPZ"
+  )
+  wm.add_argument("--dataset", required=True, help="Directory of complete IK trajectory NPZ files, or a transition NPZ")
+  wm.add_argument("--robot-config", help="Robot JSON required for a trajectory directory")
+  wm.add_argument("--horizon", type=int, default=8)
+  wm.add_argument("--num-batches", type=int, default=10)
+  wm.add_argument("--hidden-dims", type=int, nargs="+", default=[2048, 2048, 2048])
+  policy = commands.add_parser(
+    "train-policy", help="Train MultiEncoderAE with SuperMimic actor-critic imagined rollouts"
+  )
+  policy.add_argument("--dataset", required=True, help="Directory of complete IK trajectory NPZ files, or a transition NPZ")
+  policy.add_argument("--world-model", required=True)
+  policy.add_argument("--robot-config", help="Robot JSON supplying exact TCP kinematics for existing datasets")
+  policy.add_argument("--wm-horizon", type=int, default=None)
+  policy.add_argument("--replay-capacity", type=int, default=1000, help="Replay time frames per environment")
+  policy.add_argument("--num-envs", type=int, default=2048, help="Persistent collection environments per rank")
+  policy.add_argument("--wm-batch-size", type=int, default=1024, help="WM minibatch per rank")
+  policy.add_argument("--wm-num-batches", type=int, default=10)
+  policy.add_argument("--replay-ratio", type=float, default=16.0)
+  policy.add_argument("--history-length", type=int, default=1)
+  policy.add_argument("--horizon", type=int, default=32)
+  policy.add_argument("--num-batches", type=int, default=1)
+  policy.add_argument("--trajectory-length", type=int, default=5)
+  policy.add_argument(
+    "--hidden-dims", type=int, nargs="+", default=[2048, 1024, 512, 256]
+  )
+  demo = commands.add_parser("demo", help="Run the complete small dual-arm pipeline")
+  demo.add_argument("--samples", type=int, default=2000)
+  demo.add_argument("--clips", type=int, default=4)
+  demo.add_argument("--frames", type=int, default=65)
+  demo.add_argument("--trajectory-length", type=int, default=5)
+  infer = commands.add_parser(
+    "infer", help="Predict joint commands from EEF trajectory and initial robot state"
+  )
+  infer.add_argument("--policy", required=True)
+  infer.add_argument("--input", required=True)
+  infer.add_argument("--clip", type=int)
+  infer.add_argument("--initial-qpos", required=True, help="Measured initial qpos[nq] NPY")
+  infer.add_argument("--initial-qvel", help="Measured initial qvel[nv] NPY; defaults to zero")
+  export = commands.add_parser(
+    "export-policyik", help="Export a robot-bound real FlashSAC encoder"
+  )
+  export.add_argument("--network", required=True)
+  export.add_argument("--checkpoint", required=True)
+  export.add_argument("--manifest", required=True)
+  condition = commands.add_parser(
+    "condition-policyik", help="Append real PolicyIK latents from aligned observations"
+  )
+  condition.add_argument("--dataset", required=True)
+  condition.add_argument("--encoder", required=True)
+  condition.add_argument("--observations", required=True)
+  for command in [build, generate, search, tokenizer, encode, dataset, physics, infer]:
+    command.add_argument(
+      "--robot", required=True, help="ik_gen-compatible robot configuration JSON"
+    )
+  for command in [generate, search, tokenizer, encode, dataset, physics]:
+    command.add_argument("--fps", type=float, default=30.0)
+  for command in [tokenizer, encode, wm, policy, demo, condition, infer]:
+    command.add_argument("--device", default="cpu")
+  for command in [tokenizer, wm, policy, demo]:
+    command.add_argument("--steps", type=int, default=1000)
+    command.add_argument(
+      "--batch-size",
+      type=int,
+      default=2048 if command is wm or command is policy else 256,
+    )
+  for command in [wm, policy]:
+    command.add_argument(
+      "--resume", help="Restore model, optimizer and RNG; --steps is the total target"
+    )
+    command.add_argument("--save-interval", type=int, default=1000)
+  for command in [
+    prepare,
+    build,
+    generate,
+    search,
+    tokenizer,
+    encode,
+    dataset,
+    physics,
+    merge,
+    wm,
+    policy,
+    demo,
+    export,
+    condition,
+    infer,
+  ]:
+    if command is not prepare:
+      command.add_argument("--output", required=True)
+    command.add_argument("--force", action="store_true")
+  return parser
+
+
+def run_demo(args):
+  from omnik.omni_ik.data.data import make_transitions, merge_transitions
+  from omnik.omni_ik.data.generate import generate_clips
+  from omnik.omni_ik.policy.policy import train_inverse_policy
+  from omnik.omni_ik.data.search import resample_trajectory, search_trajectories
+  from omnik.omni_ik.world_model.world_model import train_world_model
+
+  out = Path(args.output).resolve()
+  if out.exists() and any(out.iterdir()):
+    raise FileExistsError("Use a new demo output directory")
+  out.mkdir(parents=True, exist_ok=True)
+  config = Path(__file__).parents[1] / "ik_gen/examples/dual_arm.json"
+  robot = RobotModel(config)
+  build_library(robot, out / "library.npz", samples=args.samples, seed=0)
+  library = ConfigurationLibrary.load(out / "library.npz", robot)
+  paths = [
+    path
+    for _, path in generate_clips(
+      robot, library, count=args.clips, frames=args.frames, motion_scale=0.04
+    )
+  ]
+  for i, path in enumerate(paths):
+    save_npz(out / f"paths_{i:03d}.npz", path)
+  # Ask for only wrist xyz here to deliberately retain multiple IK branches.
+  first = paths[0]
+  target = dict(
+    time_s=first["time_s"],
+    eef_names=first["eef_names"][:2],
+    eef_poses=first["eef_poses"][0, :, :2].copy(),
+    pose_mode=np.asarray("absolute"),
+    coordinate_frame=np.asarray("world"),
+    quaternion_order=np.asarray("wxyz"),
+  )
+  target["eef_poses"][..., 3:] = np.nan
+  save_npz(out / "eef_input.npz", target)
+  ensemble = search_trajectories(
+    robot,
+    resample_trajectory(robot, target),
+    library,
+    top_k=4,
+    candidates=6,
+    retrieval_count=12,
+    beam_width=32,
+  )
+  save_npz(out / "searched_paths.npz", ensemble)
+  datasets = []
+  for i, path in enumerate(paths):
+    datasets.append(make_transitions(robot, path, source_id=f"demo-source-{i}"))
+  save_npz(out / "transitions.npz", merge_transitions(datasets))
+  wm = train_world_model(
+    out / "transitions.npz",
+    out / "world_model.pt",
+    steps=args.steps,
+    batch_size=args.batch_size,
+    device=args.device,
+  )
+  policy = train_inverse_policy(
+    out / "transitions.npz",
+    out / "inverse_policy.pt",
+    steps=args.steps,
+    batch_size=args.batch_size,
+    device=args.device,
+    world_model=out / "world_model.pt",
+    hidden_dims=(256, 256),
+    trajectory_length=args.trajectory_length,
+  )
+  report = {
+    "status": "completed",
+    "robot": str(config),
+    "fps": 30.0,
+    "dt": 1 / 30,
+    "library_configurations": len(library.qpos),
+    "source_clips": len(paths),
+    "searched_candidate_paths": len(ensemble["qpos"]),
+    "world_model": wm,
+    "inverse_policy": policy,
+    "controller_input": "EEF trajectory and robot state history",
+    "joint_answer_context": False,
+  }
+  (out / "verification.json").write_text(
+    json.dumps(report, indent=2, allow_nan=False) + "\n"
+  )
+  return report
+
+
+def main(argv=None):
+  args = _parser().parse_args(argv)
+  try:
+    robot = RobotModel(args.robot) if hasattr(args, "robot") else None
+    command = args.command
+    if command == "prepare":
+      from omnik.omni_ik.data.model import prepare_model
+
+      options = json.loads(Path(args.options).read_text()) if args.options else {}
+      return _report(
+        {
+          "robot": str(
+            prepare_model(args.model, args.output, force=args.force, **options)
+          )
+        }
+      )
+    if command == "build":
+      result = build_library(
+        robot, args.output, samples=args.samples, seed=args.seed, force=args.force
+      )
+      _report(result)
+      return 0 if result["target_reached"] else 3
+    if command == "generate":
+      from omnik.omni_ik.data.generate import generate_clips
+
+      out = Path(args.output)
+      if out.exists() and any(out.iterdir()):
+        raise FileExistsError("Generate needs a new/empty directory")
+      out.mkdir(parents=True, exist_ok=True)
+      library = ConfigurationLibrary.load(args.library, robot)
+      status = {"status": "running", "requested_clips": args.clips, "saved_clips": 0}
+      (out / "generation.json").write_text(json.dumps(status))
+      for i, path in generate_clips(
+        robot,
+        library,
+        count=args.clips,
+        frames=args.frames,
+        fps=args.fps,
+        motion_scale=args.motion_scale,
+        seed=args.seed,
+      ):
+        save_npz(out / f"paths_{i:06d}.npz", path)
+        status["saved_clips"] = i + 1
+        (out / "generation.json").write_text(json.dumps(status))
+      status["status"] = "completed"
+      (out / "generation.json").write_text(json.dumps(status, indent=2) + "\n")
+      return _report(status)
+    if command == "search":
+      from omnik.omni_ik.data.search import resample_trajectory, search_trajectories
+
+      library = ConfigurationLibrary.load(args.library, robot)
+      trajectory = resample_trajectory(
+        robot, load_trajectory(args.input, clip=args.clip), fps=args.fps
+      )
+      result = search_trajectories(
+        robot,
+        trajectory,
+        library,
+        top_k=args.top_k,
+        candidates=args.candidates,
+        retrieval_count=args.retrieval_count,
+        beam_width=args.beam_width,
+        position_tolerance=args.position_tolerance,
+        orientation_tolerance=np.deg2rad(args.orientation_tolerance_deg),
+        initial_qpos=None
+        if args.initial_qpos is None
+        else np.load(args.initial_qpos, allow_pickle=False),
+        max_edge_evaluations=args.max_edge_evaluations,
+      )
+    elif command == "train-tokenizer":
+      from omnik.omni_ik.data.data import path_features
+      from omnik.omni_ik.world_model.tokens import train_tokenizer
+
+      features = [
+        path_features(robot, read_npz(path), fps=args.fps)[0] for path in args.paths
+      ]
+      return _report(
+        train_tokenizer(
+          features,
+          args.output,
+          chunk_size=args.chunk_size,
+          latent_dim=args.latent_dim,
+          codebook_size=args.codebook_size,
+          steps=args.steps,
+          batch_size=args.batch_size,
+          device=args.device,
+          force=args.force,
+        )
+      )
+    elif command == "encode":
+      from omnik.omni_ik.world_model.tokens import encode_paths
+
+      result = encode_paths(
+        robot, read_npz(args.paths), args.tokenizer, fps=args.fps, device=args.device
+      )
+    elif command == "dataset":
+      from omnik.omni_ik.data.data import make_transitions, merge_transitions
+
+      datasets, candidate_offsets = [], {}
+      for path in args.paths:
+        values = make_transitions(robot, read_npz(path), fps=args.fps)
+        source = metadata(values)["source_id"]
+        offset = candidate_offsets.get(source, 0)
+        candidate_count = int(values["candidate_id"].max()) + 1
+        values["candidate_id"] += offset
+        candidate_offsets[source] = offset + candidate_count
+        datasets.append(values)
+      result = merge_transitions(datasets)
+    elif command == "collect-dynamics":
+      from omnik.omni_ik.env.physics import collect_dynamics
+
+      result = collect_dynamics(
+        robot,
+        read_npz(args.paths),
+        fps=args.fps,
+        actuated_joints=args.actuated_joints,
+        kp=args.kp,
+        kd=args.kd,
+        force_limit=args.force_limit,
+        substeps=args.substeps,
+      )
+    elif command == "merge":
+      from omnik.omni_ik.data.data import merge_transitions
+
+      result = merge_transitions([read_npz(path) for path in args.input])
+    elif command == "train-world-model":
+      from omnik.omni_ik.world_model.world_model import train_world_model
+
+      return _report(
+        train_world_model(
+          args.dataset,
+          args.output,
+          steps=args.steps,
+          batch_size=args.batch_size,
+          device=args.device,
+          horizon=args.horizon,
+          num_batches=args.num_batches,
+          hidden_dims=tuple(args.hidden_dims),
+          force=args.force,
+          resume=args.resume,
+          save_interval=args.save_interval,
+          robot_config=args.robot_config,
+        )
+      )
+    elif command == "infer":
+      from omnik.omni_ik.policy.inference import predict_joint_trajectory
+
+      result = predict_joint_trajectory(
+        robot,
+        args.policy,
+        load_trajectory(args.input, clip=args.clip),
+        np.load(args.initial_qpos, allow_pickle=False),
+        None if args.initial_qvel is None else np.load(args.initial_qvel, allow_pickle=False),
+        device=args.device,
+      )
+    elif command == "train-policy":
+      from omnik.omni_ik.policy.policy import train_inverse_policy
+
+      return _report(
+        train_inverse_policy(
+          args.dataset,
+          args.output,
+          steps=args.steps,
+          batch_size=args.batch_size,
+          device=args.device,
+          world_model=args.world_model,
+          robot_config=args.robot_config,
+          wm_horizon=args.wm_horizon,
+          replay_capacity=args.replay_capacity,
+          num_envs=args.num_envs,
+          wm_batch_size=args.wm_batch_size,
+          wm_num_batches=args.wm_num_batches,
+          replay_ratio=args.replay_ratio,
+          history_length=args.history_length,
+          trajectory_length=args.trajectory_length,
+          horizon=args.horizon,
+          num_batches=args.num_batches,
+          hidden_dims=tuple(args.hidden_dims),
+          force=args.force,
+          resume=args.resume,
+          save_interval=args.save_interval,
+        )
+      )
+    elif command == "demo":
+      return _report(run_demo(args))
+    elif command == "export-policyik":
+      from omnik.omni_ik.policy.policyik_bridge import export_flashsac_encoder
+
+      return _report(
+        {
+          "manifest": str(
+            export_flashsac_encoder(
+              args.network,
+              args.checkpoint,
+              args.manifest,
+              args.output,
+              force=args.force,
+            )
+          )
+        }
+      )
+    elif command == "condition-policyik":
+      from omnik.omni_ik.policy.conditioning import condition_with_policyik
+
+      result = condition_with_policyik(
+        args.dataset, args.encoder, args.observations, device=args.device
+      )
+    else:
+      raise ValueError(f"Unknown command {command}")
+    save_npz(args.output, result, force=args.force)
+    _report({"output": str(Path(args.output).resolve()), "metadata": metadata(result)})
+    return 0
+  except (ValueError, RuntimeError, OSError) as error:
+    print(f"{type(error).__name__}: {error}", file=sys.stderr)
+    diagnostics = getattr(error, "diagnostics", None)
+    if diagnostics is not None:
+      print(json.dumps(diagnostics, allow_nan=False), file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+  sys.exit(main())

@@ -1,0 +1,4 @@
+[submodule "src/omnik/ik_gen"]
+	path = src/omnik/ik_gen
+	url = https://github.com/Victor-RoboNeo/ik_gen.git
+	branch = main
