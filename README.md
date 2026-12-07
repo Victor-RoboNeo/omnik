@@ -109,7 +109,7 @@ python -m omnik.omni_ik search \
   --input datasets/umi_cloth_fold_test/episode_000000.npz \
   --fps 30 \
   --top-k 8 --candidates 12 --retrieval-count 48 --beam-width 64 \
-  --position-tolerance 0.01 --orientation-tolerance-deg 2 \
+  --position-tolerance 0.02 --orientation-tolerance-deg 5 \
   --max-edge-evaluations 200000
 ```
 
@@ -121,9 +121,9 @@ python -m omnik.omni_ik search \
   --library outputs/ik_gen/bi_home_library_200k.npz \
   --input datasets/umi_cloth_fold_test \
   --fps 30 \
-  --top-k 8 --candidates 32 --retrieval-count 16 --beam-width 64 \
+  --top-k 8 --candidates 32 --retrieval-count 32 --beam-width 64 \
   --nodes 16 \
-  --position-tolerance 0.01 --orientation-tolerance-deg 2 \
+  --position-tolerance 0.02 --orientation-tolerance-deg 5 \
   --max-edge-evaluations 200000
 
 python -m omnik.omni_ik search \
@@ -133,7 +133,7 @@ python -m omnik.omni_ik search \
   --fps 30 \
   --top-k 2 --candidates 4 --retrieval-count 4 --beam-width 8 \
   --nodes 4 \
-  --position-tolerance 0.01 --orientation-tolerance-deg 2 \
+  --position-tolerance 0.03 --orientation-tolerance-deg 5 \
   --max-edge-evaluations 200000
 ```
 
@@ -144,7 +144,7 @@ What the flags do:
 - `--top-k` is how many full paths to keep. The saved `qpos` has shape `[P, T, nq]`, with `P <= top-k`.
 - `--candidates` is how many refined joint solutions to keep at one frame. `--retrieval-count` is how many library rows are retrieved as seeds for that frame. It must be at least `--candidates`.
 - `--beam-width` is how many partial paths survive from one frame to the next. It must be at least `--top-k`. A feasible path can be pruned here, so the result is not every IK solution and not a continuous-space global optimum.
-- A frame is accepted only when every constrained end effector is inside 1 cm and 2°, the configuration is inside joint limits, and penetration stays within the config tolerance. NaN position or quaternion blocks are unconstrained.
+- A frame is accepted only when every constrained end effector is inside 3 cm and 5°, the configuration is inside joint limits, and penetration stays within the config tolerance. NaN position or quaternion blocks are unconstrained.
 - An edge between two frames is rejected when it exceeds the config velocity limit (3 rad/s) or acceleration limit (30 rad/s²), when an interior sample is invalid, or when the interpolated end effector leaves the same tolerance. Interior samples use linear positions and shortest-arc quaternion slerp. This does not certify continuous collision freedom.
 - The path cost is a weighted integral of squared interval velocity and squared interior acceleration. Returned paths are ordered by that cost.
 - Every kept path is checked again with `ik_gen` completion. If none pass, the command fails and does not write a partial trajectory. `--max-edge-evaluations` is the budget for those edge checks.
@@ -243,22 +243,13 @@ A held-out wrist counts as reached inside 2 cm and 3°. Resume uses `--resume` o
 
 #### Infer
 
-Inference takes the end-effector trajectory and a measured initial `qpos`. It does not read the searched joint file or the world-model path. These relative episodes start at the home wrist pose, so the robot neutral state is a valid initial `qpos` for the processed UMI files:
+Inference takes the end-effector trajectory and starts from the `neutral_joints` in the robot configuration. It does not read the searched joint file or the world-model path.
 
 ```bash
-python - <<'PY'
-import numpy as np
-from omnik.ik_gen import RobotModel
-
-robot = RobotModel("src/omnik/ik_gen/examples/bi_home.json")
-np.save("outputs/omni_ik/bi_home_cloth/initial_qpos.npy", robot.neutral)
-PY
-
 python -m omnik.omni_ik infer \
   --robot src/omnik/ik_gen/examples/bi_home.json \
   --policy outputs/omni_ik/bi_home_cloth/policy/policy.pt \
   --input datasets/umi_cloth_fold_test/episode_000000.npz \
-  --initial-qpos outputs/omni_ik/bi_home_cloth/initial_qpos.npy \
   --output outputs/omni_ik/bi_home_cloth/episode_000000_command.npz \
   --device cuda
 ```

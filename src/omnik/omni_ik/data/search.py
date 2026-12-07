@@ -256,6 +256,81 @@ def _cost(
   return float(total)
 
 
+def _refine_candidate(robot, seed, target, pmask, omask, ptol, otol):
+  q = np.asarray(seed, dtype=float).copy()
+  if (pmask | omask).any():
+    q, info = robot.refine(
+      q, target, pmask, omask,
+      position_tolerance=ptol,
+      orientation_tolerance=otol,
+      max_iterations=80,
+    )
+    if not info.get("success", False):
+      return None, str(info.get("reason", "refinement_failed"))
+    q = np.asarray(q, dtype=float)
+  okay, reason = robot.valid(q)
+  if not okay:
+    return None, str(reason)
+  if not _within(_errors(robot.fk(q), target, pmask, omask), ptol, otol):
+    return None, "eef_tolerance"
+  return q, "ok"
+
+
+def _diverse_indices(robot, poses, count, first=0):
+  """Farthest-first representatives in joint/manifold distance."""
+  if len(poses) <= count:
+    return list(range(len(poses)))
+  selected = [first]
+  remaining = [i for i in range(len(poses)) if i != first]
+  distances = {
+    i: float(np.linalg.norm(robot.difference(poses[first], poses[i])))
+    for i in remaining
+  }
+  while remaining and len(selected) < count:
+    index = max(remaining, key=lambda i: (distances[i], -i))
+    if distances[index] <= 1e-4:
+      break
+    selected.append(index)
+    remaining.remove(index)
+    for i in remaining:
+      distances[i] = min(
+        distances[i], float(np.linalg.norm(robot.difference(poses[index], poses[i])))
+      )
+  return selected
+
+
+def _select_beam(robot, states, poses, width, diversity_fraction):
+  """Keep cheap histories and joint-distinct endpoints without merging states."""
+  ranked = sorted(states, key=lambda state: (state.cost, state.indices))
+  if len(ranked) <= width:
+    return ranked
+  cheap_count = max(1, int(np.ceil(width * (1 - diversity_fraction))))
+  selected = list(range(cheap_count))
+  remaining = list(range(cheap_count, len(ranked)))
+  endpoints = [poses[state.indices[-1]] for state in ranked]
+  distances = {
+    i: min(
+      float(np.linalg.norm(robot.difference(endpoints[j], endpoints[i])))
+      for j in selected
+    )
+    for i in remaining
+  }
+  while remaining and len(selected) < width:
+    index = max(remaining, key=lambda i: (distances[i], -i))
+    if distances[index] <= 1e-4:
+      break
+    selected.append(index)
+    remaining.remove(index)
+    for i in remaining:
+      distances[i] = min(
+        distances[i], float(np.linalg.norm(robot.difference(endpoints[index], endpoints[i])))
+      )
+  # Equal q with different incoming velocities can have different feasible
+  # futures. Fill spare slots by cost; never collapse these state histories.
+  selected.extend(remaining[: width - len(selected)])
+  return [ranked[i] for i in sorted(selected)]
+
+
 def _continue_candidates(
   robot,
   previous,
@@ -265,49 +340,51 @@ def _continue_candidates(
   omask,
   position_tolerance,
   orientation_tolerance,
+  *,
+  guides=(),
+  guide_fraction=1.0,
+  guide_count=4,
+  preserved_edges=(),
 ):
-  """Refine each reachable parent independently and retain its child links."""
+  """Refine from each parent, optionally projecting gradual bridge proposals."""
   choices, children, failures = [], {}, Counter()
   for parent in dict.fromkeys(state.indices[-1] for state in states):
-    seed = np.asarray(previous[parent], dtype=float).copy()
-    children[parent] = []
-    if (pmask | omask).any():
-      q, info = robot.refine(
-        seed,
-        target,
-        pmask,
-        omask,
-        position_tolerance=position_tolerance,
-        orientation_tolerance=orientation_tolerance,
-        max_iterations=80,
+    old = np.asarray(previous[parent], dtype=float)
+    seeds = [old.copy()]
+    for predecessor, successor in preserved_edges:
+      if np.linalg.norm(robot.difference(old, predecessor)) <= 1e-8:
+        seeds.append(np.asarray(successor).copy())
+    if guides and (pmask | omask).any():
+      nearest = min(
+        range(len(guides)),
+        key=lambda i: np.linalg.norm(robot.difference(old, guides[i])),
       )
-      if not info.get("success", False):
-        failures[str(info.get("reason", "refinement_failed"))] += 1
+      for index in _diverse_indices(robot, guides, guide_count, nearest):
+        # Interpolation is only an IK seed. The endpoint is reprojected to
+        # this frame's EEF target, and the executed edge is checked separately.
+        for fraction in np.atleast_1d(guide_fraction):
+          seeds.append(robot.interpolate(old, guides[index], float(fraction)))
+    children[parent] = []
+    used = []
+    for seed in seeds:
+      if any(np.array_equal(seed, q) for q in used):
         continue
-      q = np.asarray(q, dtype=float)
-    else:
-      # A missing target permits a hold, never a reset to an unrelated pose.
-      q = seed
-    okay, reason = robot.valid(q)
-    if not okay:
-      failures[str(reason)] += 1
-      continue
-    if not _within(
-      _errors(robot.fk(q), target, pmask, omask),
-      position_tolerance,
-      orientation_tolerance,
-    ):
-      failures["eef_tolerance"] += 1
-      continue
-    # Share only identical configurations: near-equal IK endpoints still have
-    # distinct edges and can straddle a strict EEF/velocity tolerance.
-    index = next(
-      (i for i, old in enumerate(choices) if np.array_equal(old, q)), None
-    )
-    if index is None:
-      index = len(choices)
-      choices.append(q.copy())
-    children[parent].append(index)
+      used.append(np.asarray(seed).copy())
+      q, reason = _refine_candidate(
+        robot, seed, target, pmask, omask,
+        position_tolerance, orientation_tolerance,
+      )
+      if q is None:
+        failures[reason] += 1
+        continue
+      index = next(
+        (i for i, old_q in enumerate(choices) if np.array_equal(old_q, q)), None
+      )
+      if index is None:
+        index = len(choices)
+        choices.append(q.copy())
+      if index not in children[parent]:
+        children[parent].append(index)
   return choices, children, failures
 
 
@@ -334,8 +411,8 @@ def search_trajectories(
   beam_width=64,
   candidates=12,
   retrieval_count=48,
-  position_tolerance=0.01,
-  orientation_tolerance=np.pi / 90,
+  position_tolerance=0.03,
+  orientation_tolerance=np.deg2rad(5),
   max_velocity=None,
   max_acceleration=None,
   velocity_weight=1.0,
@@ -346,6 +423,10 @@ def search_trajectories(
   initial_previous_dt=None,
   max_edge_evaluations=200000,
   progress=None,
+  recovery_windows_s=(0.5, 1.0),
+  recovery_retrieval_count=32,
+  recovery_bridge_candidates=4,
+  beam_diversity_fraction=0.5,
 ):
   """Return up to ``top_k`` distinct complete paths from a finite beam search.
 
@@ -355,9 +436,15 @@ def search_trajectories(
   its cost integrates squared velocity and squared interior acceleration.
   Endpoints do not imply an unprovided at-rest boundary condition.
 
-  EEF-only inputs retrieve/refine candidates at frame zero. Each later frame
-  refines only the reachable preceding solutions, preserving parent/child
-  links; no library or neutral-pose reset is used after initialization.
+  Normal EEF-only continuation refines reachable preceding solutions. If all
+  continuations fail, retrieve new solutions at that frame, then re-search
+  bounded preceding time windows while fixing each anchor's existing prefix.
+  Backward-refined solutions guide gradual joint-space seeds, each reprojected
+  onto the original EEF target and checked in forward time. They never replace
+  a fixed anchor or bypass an edge check. An empty recovery_windows_s disables
+  recovery.
+  The beam reserves beam_diversity_fraction of slots for joint-distinct poses
+  alongside its cheapest histories. The configured library is never enlarged.
   Entirely unconstrained frames hold each reachable preceding pose. Existing
   qpos or named joint inputs represent a prescribed path and return at most one path.
   ``initial_qpos`` fixes frame zero. Limits default to robot.config values.
@@ -379,6 +466,22 @@ def search_trajectories(
   retrieval_count = _positive_integer(retrieval_count, "retrieval_count")
   edge_substeps = _positive_integer(edge_substeps, "edge_substeps")
   max_edge_evaluations = _positive_integer(max_edge_evaluations, "max_edge_evaluations")
+  recovery_retrieval_count = _positive_integer(
+    recovery_retrieval_count, "recovery_retrieval_count"
+  )
+  recovery_bridge_candidates = _positive_integer(
+    recovery_bridge_candidates, "recovery_bridge_candidates"
+  )
+  recovery_windows = np.asarray(recovery_windows_s, dtype=float)
+  if (
+    recovery_windows.ndim != 1
+    or not np.isfinite(recovery_windows).all()
+    or np.any(recovery_windows <= 0)
+    or np.any(np.diff(recovery_windows) <= 0)
+  ):
+    raise ValueError("recovery_windows_s must be finite positive increasing durations")
+  if not np.isfinite(beam_diversity_fraction) or not 0 <= beam_diversity_fraction <= 1:
+    raise ValueError("beam_diversity_fraction must be between zero and one")
   if beam_width < top_k or retrieval_count < candidates:
     raise ValueError("Need beam_width >= top_k and retrieval_count >= candidates")
   if (
@@ -446,91 +549,20 @@ def search_trajectories(
     edge_evaluations=0,
     beam_pruned_states=0,
     max_edge_evaluations=max_edge_evaluations,
+    recovery_events=[],
   )
   states, layers, rejected = [], [], Counter()
   if qpos is None:
     if library is None:
       raise ValueError("EEF-only search requires a configuration library")
-    for frame in range(len(time_s)):
-      children = None
-      if frame == 0 and initial is not None:
-        if not _within(
-          _errors(robot.fk(initial), target[frame], pmask[frame], omask[frame]),
-          position_tolerance,
-          orientation_tolerance,
-        ):
-          raise ValueError(
-            "initial_qpos does not satisfy frame zero; prepend a timed transition"
-          )
-        choices, failures = [initial.copy()], {}
-      elif frame > 0:
-        choices, children, failures = _continue_candidates(
-          robot,
-          layers[-1],
-          states,
-          target[frame],
-          pmask[frame],
-          omask[frame],
-          position_tolerance,
-          orientation_tolerance,
-        )
-      elif (pmask[frame] | omask[frame]).any():
-        choices, failures = _candidates(
-          robot,
-          library,
-          target[frame],
-          pmask[frame],
-          omask[frame],
-          [],
-          candidates,
-          retrieval_count,
-          position_tolerance,
-          orientation_tolerance,
-        )
-      else:
-        # With no first-frame target, initialize a finite set of valid seeds.
-        seeds = [robot.neutral]
-        rows = np.linspace(
-          0, len(library.qpos) - 1, min(retrieval_count, len(library.qpos)), dtype=int
-        )
-        seeds.extend(library.qpos[rows])
-        choices, failures = [], Counter()
-        for seed in seeds:
-          okay, reason = robot.valid(seed)
-          if not okay:
-            failures[reason] += 1
-          elif _unique(robot, choices, seed):
-            choices.append(np.asarray(seed).copy())
-          if len(choices) >= candidates:
-            break
-      diagnostics["candidate_counts"].append(len(choices))
-      diagnostics["refinement_failures"][str(frame)] = dict(failures)
-      if not choices:
-        diagnostics["stopped_at_frame"] = frame
-        message = (
-          f"No reachable parent could continue at frame {frame}"
-          if frame > 0
-          else "No feasible IK candidates at frame 0"
-        )
-        raise TrajectorySearchError(
-          message, diagnostics
-        )
-      layers.append(choices)
-      if frame == 0:
-        states = [
-          _State((index,), 0.0, previous_velocity, previous_dt)
-          for index in range(len(choices))
-        ]
-        diagnostics["beam_pruned_states"] += max(0, len(states) - beam_width)
-        states = states[:beam_width]
-        if progress is not None:
-          progress(1)
-        continue
+    state_history = []
+
+    def expand(frame, previous, current_states, choices, children):
       dt = float(time_s[frame] - time_s[frame - 1])
       cache, expanded = {}, []
-      for state in states:
+      for state in current_states:
         previous_index = state.indices[-1]
-        old = layers[frame - 1][previous_index]
+        old = previous[previous_index]
         for index in children[previous_index]:
           q = choices[index]
           key = previous_index, index
@@ -538,25 +570,14 @@ def search_trajectories(
             if diagnostics["edge_evaluations"] >= max_edge_evaluations:
               diagnostics["rejected_edges"] = dict(rejected)
               diagnostics["stopped_at_frame"] = frame
-              raise SearchBudgetExceeded(
-                "Finite edge-check budget exhausted", diagnostics
-              )
+              raise SearchBudgetExceeded("Finite edge-check budget exhausted", diagnostics)
             diagnostics["edge_evaluations"] += 1
             cache[key] = _edge(
-              robot,
-              old,
-              q,
-              dt,
-              velocity_limit,
-              edge_substeps,
-              target[frame - 1],
-              target[frame],
-              pmask[frame - 1],
-              pmask[frame],
-              omask[frame - 1],
-              omask[frame],
-              position_tolerance,
-              orientation_tolerance,
+              robot, old, q, dt, velocity_limit, edge_substeps,
+              target[frame - 1], target[frame],
+              pmask[frame - 1], pmask[frame],
+              omask[frame - 1], omask[frame],
+              position_tolerance, orientation_tolerance,
             )
           okay, reason, velocity_cost = cache[key]
           if not okay:
@@ -579,14 +600,191 @@ def search_trajectories(
           )
           expanded.append(_State(state.indices + (index,), float(cost), velocity, dt))
       diagnostics["rejected_edges"] = dict(rejected)
-      if not expanded:
-        diagnostics["stopped_at_frame"] = frame
-        raise TrajectorySearchError(
-          f"No feasible continuous paths reach frame {frame}", diagnostics
-        )
-      expanded.sort(key=lambda state: (state.cost, state.indices))
       diagnostics["beam_pruned_states"] += max(0, len(expanded) - beam_width)
-      states = expanded[:beam_width]
+      return _select_beam(robot, expanded, choices, beam_width, beam_diversity_fraction)
+
+    def recover(frame):
+      if not len(recovery_windows) or not (pmask[frame] | omask[frame]).any():
+        return None
+      event = dict(frame=frame, attempts=[], status="no_fresh_solutions")
+      diagnostics["recovery_events"].append(event)
+      rows = library.query(
+        target[frame], pmask[frame], omask[frame], k=recovery_retrieval_count
+      )
+      fresh, used, failures = [], [], Counter()
+      for seed in library.qpos[rows]:
+        if any(np.array_equal(seed, old) for old in used):
+          continue
+        used.append(np.asarray(seed).copy())
+        q, reason = _refine_candidate(
+          robot, seed, target[frame], pmask[frame], omask[frame],
+          position_tolerance, orientation_tolerance,
+        )
+        if q is None:
+          failures[reason] += 1
+        elif not any(np.array_equal(q, old) for old in fresh):
+          fresh.append(q.copy())
+      event.update(
+        retrieved_seeds=len(rows), refined_seeds=len(used),
+        fresh_solutions=len(fresh), refinement_failures=dict(failures),
+      )
+      if not fresh:
+        return None
+      # Re-search each distinct window once, always from the untouched original
+      # history. Do not prefer a one-step posture reset when no rate cap exists.
+      anchors = []
+      for duration in recovery_windows:
+        tolerance = 32 * np.finfo(float).eps * max(1.0, abs(time_s[frame]), duration)
+        anchor = min(
+          frame - 1,
+          int(np.searchsorted(time_s[:frame], time_s[frame] - duration - tolerance)),
+        )
+        if anchor not in anchors:
+          anchors.append(anchor)
+      guides = {frame: fresh}
+      for earlier in range(frame - 1, min(anchors), -1):
+        poses = []
+        for seed in guides[earlier + 1]:
+          q, _ = _refine_candidate(
+            robot, seed, target[earlier], pmask[earlier], omask[earlier],
+            position_tolerance, orientation_tolerance,
+          )
+          if q is not None and not any(np.array_equal(q, old) for old in poses):
+            poses.append(q.copy())
+        if not poses:
+          break
+        guides[earlier] = poses
+      event["backward_guides_start_frame"] = min(guides)
+      for anchor in anchors:
+        attempt = dict(
+          anchor_frame=anchor, frames=frame - anchor,
+          duration_s=float(time_s[frame] - time_s[anchor]), status="failed",
+        )
+        event["attempts"].append(attempt)
+        edge_start = diagnostics["edge_evaluations"]
+        work_layers = list(layers[: anchor + 1])
+        work_history = list(state_history[: anchor + 1])
+        work_states = work_history[-1]
+        counts, window_failures = [], {}
+        for current in range(anchor + 1, frame + 1):
+          # Spread the posture change over the remaining time, rather than
+          # inserting a distant IK solution at a single timestep. A reverse
+          # guide may be missing; the valid final pose can still seed a blend.
+          fraction = float(
+            (time_s[current] - time_s[current - 1])
+            / (time_s[frame] - time_s[current - 1])
+          )
+          # Also try a smooth start/finish schedule. Both schedules produce
+          # proposals only; incoming velocity and acceleration stay enforced.
+          u = (time_s[current - 1 : current + 1] - time_s[anchor]) / (
+            time_s[frame] - time_s[anchor]
+          )
+          # 1-w(u)=(1-u)^2*(1+2u), avoiding cancellation near the end.
+          eased_fraction = float(np.clip(
+            1 - (1 - fraction) ** 2 * (1 + 2 * u[1]) / (1 + 2 * u[0]), 0, 1
+          ))
+          preserved = [
+            (
+              layers[current - 1][state.indices[-2]],
+              layers[current][state.indices[-1]],
+            )
+            for state in state_history[current]
+          ] if current < frame else []
+          choices, children, failed = _continue_candidates(
+            robot, work_layers[-1], work_states,
+            target[current], pmask[current], omask[current],
+            position_tolerance, orientation_tolerance,
+            guides=guides.get(current, fresh),
+            guide_fraction=(fraction, eased_fraction),
+            guide_count=len(fresh) if anchor == frame - 1 else recovery_bridge_candidates,
+            preserved_edges=preserved,
+          )
+          counts.append(len(choices))
+          window_failures[str(current)] = dict(failed)
+          next_states = expand(current, work_layers[-1], work_states, choices, children)
+          if not next_states:
+            attempt["stopped_at_frame"] = current
+            break
+          work_layers.append(choices)
+          work_states = next_states
+          work_history.append(work_states)
+        attempt["edge_evaluations"] = diagnostics["edge_evaluations"] - edge_start
+        if len(work_layers) == frame + 1:
+          attempt["status"] = "recovered"
+          event["status"] = "recovered"
+          diagnostics["candidate_counts"][anchor + 1 : frame + 1] = counts
+          diagnostics["refinement_failures"].update(window_failures)
+          return work_layers, work_history, work_states
+      event["status"] = "no_verified_bridge"
+      return None
+
+    for frame in range(len(time_s)):
+      if frame == 0:
+        if initial is not None:
+          if not _within(
+            _errors(robot.fk(initial), target[0], pmask[0], omask[0]),
+            position_tolerance, orientation_tolerance,
+          ):
+            raise ValueError(
+              "initial_qpos does not satisfy frame zero; prepend a timed transition"
+            )
+          choices, failures = [initial.copy()], {}
+        elif (pmask[0] | omask[0]).any():
+          choices, failures = _candidates(
+            robot, library, target[0], pmask[0], omask[0], [],
+            candidates, retrieval_count, position_tolerance, orientation_tolerance,
+          )
+        else:
+          seeds = [robot.neutral]
+          rows = np.linspace(
+            0, len(library.qpos) - 1, min(retrieval_count, len(library.qpos)), dtype=int
+          )
+          seeds.extend(library.qpos[rows])
+          choices, failures = [], Counter()
+          for seed in seeds:
+            okay, reason = robot.valid(seed)
+            if not okay:
+              failures[reason] += 1
+            elif _unique(robot, choices, seed):
+              choices.append(np.asarray(seed).copy())
+            if len(choices) >= candidates:
+              break
+        diagnostics["candidate_counts"].append(len(choices))
+        diagnostics["refinement_failures"]["0"] = dict(failures)
+        if not choices:
+          diagnostics["stopped_at_frame"] = 0
+          raise TrajectorySearchError("No feasible IK candidates at frame 0", diagnostics)
+        states = [
+          _State((index,), 0.0, previous_velocity, previous_dt)
+          for index in range(len(choices))
+        ]
+        diagnostics["beam_pruned_states"] += max(0, len(states) - beam_width)
+        states = _select_beam(robot, states, choices, beam_width, beam_diversity_fraction)
+        layers.append(choices)
+        state_history.append(states)
+      else:
+        choices, children, failures = _continue_candidates(
+          robot, layers[-1], states, target[frame], pmask[frame], omask[frame],
+          position_tolerance, orientation_tolerance,
+        )
+        diagnostics["candidate_counts"].append(len(choices))
+        diagnostics["refinement_failures"][str(frame)] = dict(failures)
+        next_states = expand(frame, layers[-1], states, choices, children)
+        if next_states:
+          states = next_states
+          layers.append(choices)
+          state_history.append(states)
+        else:
+          recovered = recover(frame)
+          if recovered is None:
+            diagnostics["stopped_at_frame"] = frame
+            raise TrajectorySearchError(
+              f"No verified continuous path reaches frame {frame}, including bounded recovery",
+              diagnostics,
+            )
+          layers, state_history, states = recovered
+      # Recomputed window frames were reported before rollback. Report only
+      # the newly reached frame, keeping incremental progress <= input length.
       if progress is not None:
         progress(1)
     candidate_paths = [
@@ -691,8 +889,12 @@ def search_trajectories(
     candidates_per_frame=candidates,
     retrieval_count=retrieval_count,
     beam_width=beam_width,
-    candidate_generation="frame zero retrieval; then reachable-parent refinement only",
+    candidate_generation="parent continuation; on failure library-guided window re-search",
     parent_child_links_preserved=True,
+    beam_diversity_fraction=float(beam_diversity_fraction),
+    recovery_windows_s=recovery_windows.tolist(),
+    recovery_retrieval_count=recovery_retrieval_count,
+    recovery_bridge_candidates=recovery_bridge_candidates,
     initial_velocity_boundary_checked=(previous_velocity is not None and len(time_s) > 1),
     initial_previous_dt_s=previous_dt,
     finite_candidates_only=True,

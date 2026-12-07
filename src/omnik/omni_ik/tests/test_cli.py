@@ -74,13 +74,12 @@ _INFER_REQUIRED = {
   "--robot": "robot.json",
   "--policy": "policy.pt",
   "--input": "eef_trajectory.npz",
-  "--initial-qpos": "measured_qpos.npy",
   "--output": "joint_trajectory.npz",
 }
 
 
 @pytest.mark.parametrize("missing", list(_INFER_REQUIRED))
-def test_infer_parser_requires_trajectory_policy_and_measured_initial_state(
+def test_infer_parser_requires_trajectory_and_policy(
   missing, capsys
 ):
   arguments = ["infer"]
@@ -115,14 +114,13 @@ def test_infer_saves_absolute_position_goals_and_diagnostic_velocities(
   module.load_inverse_policy = lambda path, device="cpu": (policy, {})
   monkeypatch.setitem(sys.modules, "omnik.omni_ik.policy.policy", module)
   monkeypatch.setattr(cli, "RobotModel", lambda config: robot)
-  source, initial = tmp_path / "eef.npz", tmp_path / "qpos.npy"
+  source = tmp_path / "eef.npz"
   output = tmp_path / "joint_goals.npz"
   np.savez_compressed(source, **_trajectory([0.0, 1.0, 2.0]))
-  np.save(initial, np.array([0.0]))
 
   result = cli.main([
     "infer", "--robot", "robot.json", "--policy", "joint-goal-policy.pt",
-    "--input", str(source), "--initial-qpos", str(initial),
+    "--input", str(source),
     "--output", str(output),
   ])
 

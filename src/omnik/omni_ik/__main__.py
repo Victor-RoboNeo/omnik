@@ -68,8 +68,8 @@ def _parser():
     default=1,
     help="Process count for a folder of trajectories. 1 keeps the per-frame progress bar.",
   )
-  search.add_argument("--position-tolerance", type=float, default=0.01)
-  search.add_argument("--orientation-tolerance-deg", type=float, default=2.0)
+  search.add_argument("--position-tolerance", type=float, default=0.03)
+  search.add_argument("--orientation-tolerance-deg", type=float, default=5.0)
   search.add_argument(
     "--output",
     help=(
@@ -143,12 +143,11 @@ def _parser():
   demo.add_argument("--frames", type=int, default=65)
   demo.add_argument("--trajectory-length", type=int, default=5)
   infer = commands.add_parser(
-    "infer", help="Predict joint commands from EEF trajectory and initial robot state"
+    "infer", help="Predict joint commands from an EEF trajectory"
   )
   infer.add_argument("--policy", required=True)
   infer.add_argument("--input", required=True)
   infer.add_argument("--clip", type=int)
-  infer.add_argument("--initial-qpos", required=True, help="Measured initial qpos[nq] NPY")
   infer.add_argument("--initial-qvel", help="Measured initial qvel[nv] NPY; defaults to zero")
   export = commands.add_parser(
     "export-policyik", help="Export a robot-bound real FlashSAC encoder"
@@ -609,7 +608,7 @@ def main(argv=None):
         robot,
         args.policy,
         load_trajectory(args.input, clip=args.clip),
-        np.load(args.initial_qpos, allow_pickle=False),
+        robot.neutral,
         None if args.initial_qvel is None else np.load(args.initial_qvel, allow_pickle=False),
         device=args.device,
       )
