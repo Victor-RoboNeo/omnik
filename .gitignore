@@ -14,7 +14,7 @@ teleop/astribot*
 .Python
 build/
 test/
-teleop/
+teleop/*
 datasets/
 checkpoints/
 outputs/
