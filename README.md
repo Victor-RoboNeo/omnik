@@ -268,3 +268,6 @@ python -m omnik.omni_ik dataset \
 
 For `bi_home.json` that file is 18 DOF: state history `[B, 10, 36]` and a 5-frame joint goal `[B, 5, 18]`. The flow README has the train, eval, and infer commands.
 
+## Teleop
+
+Details in [README_TELEOP.md](./teleop/README_TELEOP.md)

@@ -1,0 +1,53 @@
+{
+    "robot": {
+        "name": "astribot_t1",
+        "ros_domain": 25,
+        "model_path": "../models/astribot_t1/model/mjcf/robot/t1_kinematic.xml",
+        "neutral_joints":  {
+            "astribot_torso_joint_1": 0.26,
+            "astribot_torso_joint_2": -0.52,
+            "astribot_torso_joint_3": 0.26,
+            "astribot_torso_joint_4": 0.0,
+            "astribot_head_joint_1": 0.0,
+            "astribot_head_joint_2": 0.0,
+            "astribot_arm_left_joint_1": 0.133,
+            "astribot_arm_left_joint_2": -0.566,
+            "astribot_arm_left_joint_3": -1.523,
+            "astribot_arm_left_joint_4": 1.822,
+            "astribot_arm_left_joint_5": -0.556,
+            "astribot_arm_left_joint_6": -0.084,
+            "astribot_arm_left_joint_7": 0.113,
+            "astribot_gripper_left_joint_L1": 0.0,
+            "astribot_arm_right_joint_1": -0.133,
+            "astribot_arm_right_joint_2": -0.566,
+            "astribot_arm_right_joint_3": 1.523,
+            "astribot_arm_right_joint_4": 1.822,
+            "astribot_arm_right_joint_5": 0.556,
+            "astribot_arm_right_joint_6": -0.084,
+            "astribot_arm_right_joint_7": -0.113,
+            "astribot_gripper_right_joint_L1": 0.0
+        },
+        "active_joints": [
+            "astribot_torso_joint_1",
+            "astribot_torso_joint_2",
+            "astribot_torso_joint_3",
+            "astribot_torso_joint_4",
+            "astribot_arm_left_joint_1",
+            "astribot_arm_left_joint_2",
+            "astribot_arm_left_joint_3",
+            "astribot_arm_left_joint_4",
+            "astribot_arm_left_joint_5",
+            "astribot_arm_left_joint_6",
+            "astribot_arm_left_joint_7",
+            "astribot_arm_right_joint_1",
+            "astribot_arm_right_joint_2",
+            "astribot_arm_right_joint_3",
+            "astribot_arm_right_joint_4",
+            "astribot_arm_right_joint_5",
+            "astribot_arm_right_joint_6",
+            "astribot_arm_right_joint_7"
+        ]
+    },
+    "real": true,
+    "policy_path": "checkpoints/t1_bimanual/inverse_policy_best.pt"
+}

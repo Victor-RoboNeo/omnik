@@ -2,3 +2,7 @@
 	path = src/omnik/ik_gen
 	url = https://github.com/Victor-RoboNeo/ik_gen.git
 	branch = main
+[submodule "teleop/XRoboToolkit-Unity-Client"]
+	path = teleop/XRoboToolkit-Unity-Client
+	url = https://github.com/ChangerC77/XRoboToolkit-Unity-Client.git
+	branch = main

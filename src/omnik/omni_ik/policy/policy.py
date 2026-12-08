@@ -59,6 +59,72 @@ def _condition_signature(info):
   }
 
 
+class JointGoalDropoutActor(MultiEncoderAE):
+  """Keep EEF/state conditioning while dropping an entire joint-goal group.
+
+  The base actor is configured with one ``trajectory`` task whose goal width
+  is ``eef_pack_dim + joint_goal_dim + 1`` and slot fraction is one. Its
+  encoder, latent and shared decoder retain the original MLP architecture.
+
+  Observations contain ``history``, ``goal_trajectory`` (the original EEF
+  pack, including current state), ``goal_motion`` (the complete, unmasked
+  joint reference), and ``joint_goal_mask`` with shape ``[B, 1]``. A mask of
+  zero represents an unavailable joint reference; the EEF pack and robot's
+  own history are always retained.
+  """
+
+  def __init__(self, *args, joint_goal_dim: int, **kwargs):
+    super().__init__(*args, **kwargs)
+    self.joint_goal_dim = joint_goal_dim
+    self._joint_goal_available_fraction: torch.Tensor | None = None
+
+  def _raw_goal(self, obs_td: TensorDict) -> torch.Tensor:
+    return torch.cat(
+      [
+        obs_td["goal_trajectory"],
+        obs_td["goal_motion"],
+        obs_td["joint_goal_mask"].to(dtype=obs_td["goal_trajectory"].dtype),
+      ],
+      dim=-1,
+    )
+
+  def forward(self, obs_td: TensorDict) -> torch.Tensor:
+    raw_goal = self._raw_goal(obs_td)
+    goal_n = self.goal_normalizers["trajectory"](raw_goal)
+    joint_start = goal_n.shape[-1] - self.joint_goal_dim - 1
+    mask = obs_td["joint_goal_mask"]
+    # Normalize the complete reference first, then remove it. Otherwise a
+    # placeholder zero would be remapped by the running mean and std.
+    joint_n = torch.where(
+      mask != 0,
+      goal_n[:, joint_start:-1],
+      torch.zeros_like(goal_n[:, joint_start:-1]),
+    )
+    # Availability is a literal 0/1 feature, never an empirically normalized
+    # value whose meaning could drift as dropout probability changes.
+    encoder_goal = torch.cat(
+      [goal_n[:, :joint_start], joint_n, mask.to(dtype=goal_n.dtype)], dim=-1
+    )
+    z = torch.tanh(self.encoders["trajectory"](encoder_goal))
+    history_n = self.obs_normalizer(obs_td["history"])
+    self._aux_loss = raw_goal.new_zeros(raw_goal.shape[0])
+    self._joint_goal_available_fraction = mask.to(dtype=raw_goal.dtype).mean().detach()
+    return self.decoder(torch.cat([z, history_n.flatten(start_dim=1)], dim=-1))
+
+  def auxiliary_stats(self) -> dict[str, torch.Tensor]:
+    stats = super().auxiliary_stats()
+    if self._joint_goal_available_fraction is not None:
+      stats["joint_goal_available_fraction"] = self._joint_goal_available_fraction
+    return stats
+
+  @torch.jit.unused
+  def update_normalization(self, obs_td: TensorDict) -> None:
+    self.obs_normalizer.update(obs_td["history"][:, -1])
+    # Statistics always see the full reference, independently of dropout.
+    # The mask's normalized coordinate is overwritten in forward().
+    self.goal_normalizers["trajectory"].update(self._raw_goal(obs_td))
+
+
 class TrajectoryPolicy(nn.Module):
   """Predict normalized next-cycle joint position goals from EEF trajectories."""
 
@@ -67,22 +133,32 @@ class TrajectoryPolicy(nn.Module):
     self.spec = dict(spec)
     nv = spec["nv"]
     trajectory_dim = spec["trajectory_length"] * (spec["eef_goal_dim"] + 1)
-    tasks = [
-      IKTaskSpec(name="motion", goal_dim=2 * nv),
-      IKTaskSpec(name="trajectory", goal_dim=trajectory_dim + 2 * nv),
-    ]
-    self.actor = MultiEncoderAE(
+    self.joint_goal_dropout = bool(spec.get("joint_goal_dropout", False))
+    if self.joint_goal_dropout:
+      tasks = [IKTaskSpec(name="trajectory", goal_dim=trajectory_dim + 4 * nv + 1)]
+      actor_class, actor_kwargs = JointGoalDropoutActor, {"joint_goal_dim": 2 * nv}
+      slot_mix = {"trajectory": 1.0}
+    else:
+      tasks = [
+        IKTaskSpec(name="motion", goal_dim=2 * nv),
+        IKTaskSpec(name="trajectory", goal_dim=trajectory_dim + 2 * nv),
+      ]
+      actor_class, actor_kwargs = MultiEncoderAE, {}
+      slot_mix = {"motion": 0.5, "trajectory": 0.5}
+    self.actor = actor_class(
       obs_dim=2 * nv,
       action_dim=nv,
       task_specs=tasks,
-      slot_mix={"motion": 0.5, "trajectory": 0.5},
+      slot_mix=slot_mix,
       latent_dim=spec["latent_dim"],
       hidden_dims=tuple(spec["hidden_dims"]),
       latent_bc_weight=spec["latent_bc_weight"],
       history_length=spec["history_length"],
+      **actor_kwargs,
     )
 
-  def forward(self, history, trajectory=None, trajectory_mask=None, motion_goal=None):
+  def forward(self, history, trajectory=None, trajectory_mask=None, motion_goal=None,
+              joint_goal_mask=None):
     if isinstance(history, TensorDict):
       return self.actor(history)
     if trajectory is None or trajectory.shape != (
@@ -93,8 +169,21 @@ class TrajectoryPolicy(nn.Module):
       trajectory_mask = trajectory.new_ones(trajectory.shape[:2])
     if trajectory_mask.shape != trajectory.shape[:2]:
       raise ValueError("trajectory_mask must have shape [B,trajectory_length]")
-    if motion_goal is None:
-      self.actor.set_slot_mix({"motion": 0.0, "trajectory": 1.0})
+    if self.joint_goal_dropout:
+      if motion_goal is None:
+        if joint_goal_mask is not None:
+          raise ValueError("An explicit joint_goal_mask requires a motion_goal tensor")
+        # None is an absent privileged reference, never the measured state.
+        motion_goal = torch.zeros_like(history[:, -1])
+        joint_goal_mask = history.new_zeros((history.shape[0], 1))
+      elif joint_goal_mask is None:
+        joint_goal_mask = history.new_ones((history.shape[0], 1))
+      if motion_goal.shape != history[:, -1].shape:
+        raise ValueError("motion_goal must have shape [B,2*nv]")
+      if joint_goal_mask.shape != (history.shape[0], 1):
+        raise ValueError("joint_goal_mask must have shape [B,1]")
+    elif motion_goal is None:
+      self.actor.set_slot_mix({"trajectory": 1.0})
       motion_goal = history[:, -1]
     else:
       self.actor.set_slot_mix({"motion": 0.5, "trajectory": 0.5})
@@ -107,6 +196,8 @@ class TrajectoryPolicy(nn.Module):
       batch_size=[history.shape[0]],
       device=history.device,
     )
+    if self.joint_goal_dropout:
+      observations["joint_goal_mask"] = joint_goal_mask
     return self.actor(observations)
 
   def auxiliary_loss(self):
@@ -551,5 +642,5 @@ def load_inverse_policy(path, *, device="cpu"):
     )
   model = TrajectoryPolicy(saved["spec"]).to(device)
   model.load_state_dict(saved["state_dict"], strict=True)
-  model.actor.set_slot_mix({"motion": 0.0, "trajectory": 1.0})
+  model.actor.set_slot_mix({"trajectory": 1.0})
   return model.eval(), saved

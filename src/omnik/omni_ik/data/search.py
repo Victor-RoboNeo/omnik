@@ -223,6 +223,56 @@ def resample_trajectory(robot, trajectory, *, fps=30.0, max_frames=1000000):
   return result
 
 
+def clip_trajectory(trajectory, *, clip_seconds=2.0):
+  """Yield independent windows of an already resampled absolute trajectory.
+
+  Adjacent windows share one boundary frame, so every source interval is kept.
+  The final short window is retained. Resolve relative EEF increments on the
+  complete input with ``resample_trajectory`` before calling this function.
+  """
+  if (
+    isinstance(clip_seconds, (bool, np.bool_))
+    or not np.isfinite(clip_seconds)
+    or clip_seconds <= 0
+  ):
+    raise ValueError("clip_seconds must be finite and positive")
+  time_s = np.asarray(trajectory["time_s"], dtype=float)
+  if time_s.ndim != 1 or not len(time_s) or not np.isfinite(time_s).all():
+    raise ValueError("time_s must be a nonempty finite vector")
+  if len(time_s) > 1:
+    dt = float(time_s[1] - time_s[0])
+    if dt <= 0 or not np.allclose(np.diff(time_s), dt, rtol=1e-8, atol=1e-12):
+      raise ValueError("Resample the complete trajectory before clipping")
+    intervals = int(np.floor(clip_seconds / dt + 1e-9))
+    if intervals < 1:
+      raise ValueError("clip_seconds must cover at least one sampling interval")
+  else:
+    intervals = 1
+  temporal_fields = {
+    "time_s", "qpos", "joint_pos", "root_pos_w", "root_quat_w",
+    "eef_poses", "position_constraint_mask", "orientation_constraint_mask",
+  }
+  for index, start in enumerate(range(0, max(1, len(time_s) - 1), intervals)):
+    stop = min(start + intervals + 1, len(time_s))
+    result = {
+      name: np.asarray(value)[start:stop].copy()
+      if name in temporal_fields else np.asarray(value).copy()
+      for name, value in trajectory.items()
+    }
+    result["time_s"] = time_s[start:stop].copy() - time_s[start]
+    result["clip_metadata_json"] = np.asarray(json.dumps(dict(
+      index=index,
+      source_frames=len(time_s),
+      start_frame=start,
+      stop_frame_exclusive=stop,
+      source_start_time_s=float(time_s[start]),
+      source_end_time_s=float(time_s[stop - 1]),
+      requested_duration_s=float(clip_seconds),
+      independent_ik=True,
+    ), allow_nan=False))
+    yield result
+
+
 @dataclass
 class _State:
   indices: tuple
@@ -411,8 +461,8 @@ def search_trajectories(
   beam_width=64,
   candidates=12,
   retrieval_count=48,
-  position_tolerance=0.03,
-  orientation_tolerance=np.deg2rad(5),
+  position_tolerance=0.01,
+  orientation_tolerance=np.pi / 90,
   max_velocity=None,
   max_acceleration=None,
   velocity_weight=1.0,
@@ -928,5 +978,7 @@ def search_trajectories(
     metadata["resampling"] = json.loads(
       str(np.asarray(trajectory["resampling_metadata_json"]).item())
     )
+  if "clip_metadata_json" in trajectory:
+    metadata["clip"] = json.loads(str(np.asarray(trajectory["clip_metadata_json"]).item()))
   result["metadata_json"] = np.asarray(json.dumps(metadata, allow_nan=False))
   return result

@@ -17,6 +17,18 @@ dependencies = [
     "ruff>=0.14.10",
     "tqdm>=4.67",
     "viser>=1.0.24",
+    "mujoco~=4.0.1",
+    "numpy>=2.4.2",
+    "meshcat>=0.3.2",
+    "placo>=0.12.0",
+    "ur-rtde>=1.6.6",
+    "dynamixel-sdk>=4.1.0",
+    "rospkg>=1.6.3",
+    "dex-retargeting>=0.5.0",
+    "pyrealsense2>=2.59.2.11152",
+    "opencv-python>=5.1.0.95",
+    "tyro>=1.0.6",
+    "xrobotoolkit-sdk>=1.1.0",
 ]
 
 [tool.uv.sources]
