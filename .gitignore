@@ -1,6 +1,5 @@
 # Byte-compiled / optimized / DLL files
 __pycache__/
-*.py[codz]
 *$py.class
 
 # C extensions
@@ -14,7 +13,6 @@ teleop/astribot*
 .Python
 build/
 test/
-teleop/*
 datasets/
 checkpoints/
 outputs/
@@ -160,7 +158,6 @@ activemq-data/
 .env
 .envrc
 .venv
-env/
 venv/
 ENV/
 env.bak/

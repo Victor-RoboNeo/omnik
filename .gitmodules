@@ -6,3 +6,7 @@
 	path = teleop/XRoboToolkit-Unity-Client
 	url = https://github.com/ChangerC77/XRoboToolkit-Unity-Client.git
 	branch = main
+[submodule "teleop/XRoboToolkit-Teleop-Sample-Python"]
+	path = teleop/XRoboToolkit-Teleop-Sample-Python
+	url = https://github.com/Victor-RoboNeo/XRoboToolkit-Teleop-Sample-Python.git
+	branch = main
