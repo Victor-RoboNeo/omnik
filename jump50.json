@@ -1,0 +1,5185 @@
+{
+  "input_dir": "/home/dodo/victor/omnik_ws/datasets/data_h5",
+  "threshold_cm": 10.0,
+  "rotation_threshold_deg": null,
+  "max_dt_ms": 33.333333333333336,
+  "frame_numbers_are_1_based": true,
+  "rule": "Either hand exceeds translation threshold (or optional rotation threshold); 0 < dt <= max_dt_ms; no resampling; repeated files counted separately",
+  "timestamp_break_rule": "dt <= 0 or dt >= 1.5 times per-file modal interval (1ms bin, median within winning bin)",
+  "delta_xyz_frame": "previous handle frame; displacement magnitude is frame invariant",
+  "summary": {
+    "h5_files": 501,
+    "scanned_files": 501,
+    "flagged_files": 78,
+    "source_frames": 289065,
+    "valid_intervals": 248238,
+    "jump_intervals": 124,
+    "excluded_long_gap_intervals": 22658,
+    "excluded_nonincreasing_intervals": 17668,
+    "excluded_over_max_dt_intervals": 0,
+    "failed_files": 0
+  },
+  "flagged_files": [
+    {
+      "file": "111.h5",
+      "source_frames": 402,
+      "nominal_dt_ms": 19.998742,
+      "valid_intervals": 393,
+      "excluded_long_gap_intervals": 8,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 190,
+          "to_frame": 191,
+          "from_index": 189,
+          "to_index": 190,
+          "from_timestamp_ns": 1796636634045711964,
+          "to_timestamp_ns": 1796636634065730791,
+          "dt_ms": 20.018827,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 25.280089982733912,
+            "rotation_deg": 8.845982670097628,
+            "delta_xyz_cm": [
+              6.869709931417132,
+              6.432521069539224,
+              23.46300721738896
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.10157511537668326,
+            "rotation_deg": 0.12363997790836365,
+            "delta_xyz_cm": [
+              -0.05472894003411582,
+              0.00464221299998081,
+              -0.0854441165030775
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "12.h5",
+      "source_frames": 1143,
+      "nominal_dt_ms": 19.999768500000002,
+      "valid_intervals": 1112,
+      "excluded_long_gap_intervals": 30,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 913,
+          "to_frame": 914,
+          "from_index": 912,
+          "to_index": 913,
+          "from_timestamp_ns": 1796628520605725602,
+          "to_timestamp_ns": 1796628520625749005,
+          "dt_ms": 20.023403,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 14.040484645941723,
+            "rotation_deg": 13.872816726408296,
+            "delta_xyz_cm": [
+              12.910168493265124,
+              5.362325654948108,
+              -1.3069897240281272
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 1.4139883682513212,
+            "rotation_deg": 3.789024629284446,
+            "delta_xyz_cm": [
+              -0.6257077276605668,
+              1.1758153805825051,
+              -0.4746695017393708
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "174.h5",
+      "source_frames": 431,
+      "nominal_dt_ms": 20.000351,
+      "valid_intervals": 427,
+      "excluded_long_gap_intervals": 3,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 234,
+          "to_frame": 235,
+          "from_index": 233,
+          "to_index": 234,
+          "from_timestamp_ns": 1796641746485663474,
+          "to_timestamp_ns": 1796641746505665038,
+          "dt_ms": 20.001564,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 11.749279954126637,
+            "rotation_deg": 3.9308518416527973,
+            "delta_xyz_cm": [
+              0.7532715903343804,
+              -11.709451927647283,
+              0.6057201546542761
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.11892657519488904,
+            "rotation_deg": 0.4919866098788243,
+            "delta_xyz_cm": [
+              0.07318796505860466,
+              0.07297654299064281,
+              0.05883431168375241
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "177.h5",
+      "source_frames": 562,
+      "nominal_dt_ms": 19.999943000000002,
+      "valid_intervals": 548,
+      "excluded_long_gap_intervals": 13,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 228,
+          "to_frame": 229,
+          "from_index": 227,
+          "to_index": 228,
+          "from_timestamp_ns": 1796641774925675214,
+          "to_timestamp_ns": 1796641774945681473,
+          "dt_ms": 20.006259,
+          "triggered_hands": [
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 1.1871500325709992,
+            "rotation_deg": 1.5266396053701494,
+            "delta_xyz_cm": [
+              -0.6801388978227968,
+              -0.9440209400930744,
+              -0.23571326684661562
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 15.165917770645015,
+            "rotation_deg": 5.696392753722746,
+            "delta_xyz_cm": [
+              2.2589565250905346,
+              8.861074485831102,
+              12.098906405137214
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "182.h5",
+      "source_frames": 484,
+      "nominal_dt_ms": 19.999826,
+      "valid_intervals": 477,
+      "excluded_long_gap_intervals": 6,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 434,
+          "to_frame": 435,
+          "from_index": 433,
+          "to_index": 434,
+          "from_timestamp_ns": 1796642281245657072,
+          "to_timestamp_ns": 1796642281265689927,
+          "dt_ms": 20.032855,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 43.96407746078015,
+            "rotation_deg": 6.258942513413844,
+            "delta_xyz_cm": [
+              -8.93087320131045,
+              -39.843993733194,
+              16.295268461390584
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.2642004955669139,
+            "rotation_deg": 1.495863769798922,
+            "delta_xyz_cm": [
+              -0.18080447035861785,
+              -0.18448140314062383,
+              0.055482044405457634
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "187.h5",
+      "source_frames": 513,
+      "nominal_dt_ms": 19.999814,
+      "valid_intervals": 504,
+      "excluded_long_gap_intervals": 8,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 477,
+          "to_frame": 478,
+          "from_index": 476,
+          "to_index": 477,
+          "from_timestamp_ns": 1796642324905677481,
+          "to_timestamp_ns": 1796642324925656384,
+          "dt_ms": 19.978903,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 90.2450203173457,
+            "rotation_deg": 3.0025601561334105,
+            "delta_xyz_cm": [
+              86.53770965895336,
+              14.577017988579453,
+              21.045166799563773
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.9489954041808237,
+            "rotation_deg": 1.4695150370958157,
+            "delta_xyz_cm": [
+              0.8005289234481844,
+              0.4596585541777453,
+              -0.22013571598093964
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "195.h5",
+      "source_frames": 720,
+      "nominal_dt_ms": 19.9994235,
+      "valid_intervals": 698,
+      "excluded_long_gap_intervals": 21,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 653,
+          "to_frame": 654,
+          "from_index": 652,
+          "to_index": 653,
+          "from_timestamp_ns": 1796642436905765634,
+          "to_timestamp_ns": 1796642436925686469,
+          "dt_ms": 19.920835,
+          "triggered_hands": [
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 0.5168874546368498,
+            "rotation_deg": 4.163521846549727,
+            "delta_xyz_cm": [
+              0.08482265940911704,
+              -0.43900553258269204,
+              -0.25932971209160216
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 24.25435726425121,
+            "rotation_deg": 4.442854538329789,
+            "delta_xyz_cm": [
+              9.700017016330028,
+              -16.830465578145485,
+              14.523048736670388
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "196.h5",
+      "source_frames": 449,
+      "nominal_dt_ms": 19.999572,
+      "valid_intervals": 431,
+      "excluded_long_gap_intervals": 17,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 3,
+      "jumps": [
+        {
+          "from_frame": 74,
+          "to_frame": 75,
+          "from_index": 73,
+          "to_index": 74,
+          "from_timestamp_ns": 1796642440085682764,
+          "to_timestamp_ns": 1796642440105736114,
+          "dt_ms": 20.05335,
+          "triggered_hands": [
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 1.0373397023821456,
+            "rotation_deg": 3.042553345821975,
+            "delta_xyz_cm": [
+              0.3640212200695355,
+              0.6824903890709173,
+              0.6912084188601822
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 24.542120450190342,
+            "rotation_deg": 5.098294837734697,
+            "delta_xyz_cm": [
+              20.741042892934853,
+              5.960372814019532,
+              11.687547724950031
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 75,
+          "to_frame": 76,
+          "from_index": 74,
+          "to_index": 75,
+          "from_timestamp_ns": 1796642440105736114,
+          "to_timestamp_ns": 1796642440125715402,
+          "dt_ms": 19.979288,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 23.814609636964036,
+            "rotation_deg": 1.5351446307872418,
+            "delta_xyz_cm": [
+              1.114225401576506,
+              -16.708912772421876,
+              16.932405850293666
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 4.392871611335665,
+            "rotation_deg": 1.7505880203389066,
+            "delta_xyz_cm": [
+              3.9705190625407774,
+              1.3079148387383404,
+              1.3496881648318497
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 76,
+          "to_frame": 77,
+          "from_index": 75,
+          "to_index": 76,
+          "from_timestamp_ns": 1796642440125715402,
+          "to_timestamp_ns": 1796642440145685218,
+          "dt_ms": 19.969816,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 15.53902704283743,
+            "rotation_deg": 2.9604583272957257,
+            "delta_xyz_cm": [
+              0.763786292265599,
+              -10.199202188120806,
+              11.698472834674272
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 2.954082919855379,
+            "rotation_deg": 3.4475170835418267,
+            "delta_xyz_cm": [
+              2.7192927626830348,
+              1.1138630145044086,
+              0.3022613986603322
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "197.h5",
+      "source_frames": 938,
+      "nominal_dt_ms": 19.999428,
+      "valid_intervals": 920,
+      "excluded_long_gap_intervals": 17,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 263,
+          "to_frame": 264,
+          "from_index": 262,
+          "to_index": 263,
+          "from_timestamp_ns": 1796642453445659840,
+          "to_timestamp_ns": 1796642453465675973,
+          "dt_ms": 20.016133,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 14.60396854835675,
+            "rotation_deg": 2.531726911920093,
+            "delta_xyz_cm": [
+              7.900384552933564,
+              -12.250239576151268,
+              -0.8896356580415735
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.21924365541332044,
+            "rotation_deg": 0.9965285277537597,
+            "delta_xyz_cm": [
+              -0.12209219291208057,
+              -0.15503715334390647,
+              0.09552359892682086
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "198.h5",
+      "source_frames": 795,
+      "nominal_dt_ms": 19.997766,
+      "valid_intervals": 768,
+      "excluded_long_gap_intervals": 26,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 3,
+      "jumps": [
+        {
+          "from_frame": 358,
+          "to_frame": 359,
+          "from_index": 357,
+          "to_index": 358,
+          "from_timestamp_ns": 1796642474765676937,
+          "to_timestamp_ns": 1796642474785666978,
+          "dt_ms": 19.990041,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 12.384010811573596,
+            "rotation_deg": 1.1938635724749773,
+            "delta_xyz_cm": [
+              10.999265967332352,
+              -2.4485280445601574,
+              5.1365924868591994
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 1.0624630181231396,
+            "rotation_deg": 1.5827800378985217,
+            "delta_xyz_cm": [
+              0.16101115668535407,
+              -0.1283085400505551,
+              -1.042324321337783
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 359,
+          "to_frame": 360,
+          "from_index": 358,
+          "to_index": 359,
+          "from_timestamp_ns": 1796642474785666978,
+          "to_timestamp_ns": 1796642474805686501,
+          "dt_ms": 20.019523,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 17.620123581653324,
+            "rotation_deg": 2.0669322629974607,
+            "delta_xyz_cm": [
+              15.549861514515007,
+              -4.93397365911164,
+              6.657812391719453
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.9835848298883142,
+            "rotation_deg": 0.9828071981024502,
+            "delta_xyz_cm": [
+              0.12504194767218418,
+              -0.1132330216172283,
+              -0.9690107903032881
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 631,
+          "to_frame": 632,
+          "from_index": 630,
+          "to_index": 631,
+          "from_timestamp_ns": 1796642480305645442,
+          "to_timestamp_ns": 1796642480325660211,
+          "dt_ms": 20.014769,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 10.809160984278519,
+            "rotation_deg": 4.68565570828601,
+            "delta_xyz_cm": [
+              2.421724741540677,
+              -10.331389899907425,
+              2.058055683490982
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.06174506337392359,
+            "rotation_deg": 0.250772790329213,
+            "delta_xyz_cm": [
+              0.008915006860690288,
+              -0.056614548462128905,
+              -0.022973210619174306
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "199.h5",
+      "source_frames": 753,
+      "nominal_dt_ms": 20.0005135,
+      "valid_intervals": 738,
+      "excluded_long_gap_intervals": 14,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 725,
+          "to_frame": 726,
+          "from_index": 724,
+          "to_index": 725,
+          "from_timestamp_ns": 1796642498905712889,
+          "to_timestamp_ns": 1796642498925678980,
+          "dt_ms": 19.966091,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 39.73583809168377,
+            "rotation_deg": 1.0645073987680218,
+            "delta_xyz_cm": [
+              3.3223902714072757,
+              -29.623344503069195,
+              -26.274626775378664
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.19427311277384102,
+            "rotation_deg": 0.23493900212459445,
+            "delta_xyz_cm": [
+              0.18074987880911875,
+              -0.07021230292965841,
+              0.011906140207486047
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "200.h5",
+      "source_frames": 689,
+      "nominal_dt_ms": 19.998331,
+      "valid_intervals": 674,
+      "excluded_long_gap_intervals": 14,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 228,
+          "to_frame": 229,
+          "from_index": 227,
+          "to_index": 228,
+          "from_timestamp_ns": 1796642504425699509,
+          "to_timestamp_ns": 1796642504445683300,
+          "dt_ms": 19.983791,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 14.73837190733125,
+            "rotation_deg": 2.8897699847583236,
+            "delta_xyz_cm": [
+              -0.8861179821671608,
+              -5.304438146636266,
+              13.722147694475561
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.42435157046747385,
+            "rotation_deg": 1.6069671888306467,
+            "delta_xyz_cm": [
+              0.24165391432638994,
+              0.020438077851784246,
+              -0.34822395957583047
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "202.h5",
+      "source_frames": 884,
+      "nominal_dt_ms": 19.999938,
+      "valid_intervals": 861,
+      "excluded_long_gap_intervals": 22,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 883,
+          "to_frame": 884,
+          "from_index": 882,
+          "to_index": 883,
+          "from_timestamp_ns": 1796642541525597477,
+          "to_timestamp_ns": 1796642541545581558,
+          "dt_ms": 19.984081,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 10.963189650183306,
+            "rotation_deg": 0.878100184783946,
+            "delta_xyz_cm": [
+              -0.5935042556361284,
+              0.18761838372730555,
+              10.94550498362299
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.7487140644032596,
+            "rotation_deg": 4.290003959767752,
+            "delta_xyz_cm": [
+              0.2815723165158156,
+              -0.26699444825661794,
+              0.6403153484083525
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "204.h5",
+      "source_frames": 652,
+      "nominal_dt_ms": 19.999578,
+      "valid_intervals": 644,
+      "excluded_long_gap_intervals": 7,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 4,
+      "jumps": [
+        {
+          "from_frame": 145,
+          "to_frame": 146,
+          "from_index": 144,
+          "to_index": 145,
+          "from_timestamp_ns": 1796642553685705855,
+          "to_timestamp_ns": 1796642553705684124,
+          "dt_ms": 19.978269,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 12.853238292692978,
+            "rotation_deg": 1.3118086283203698,
+            "delta_xyz_cm": [
+              -2.1437292935074668,
+              -9.493139705827193,
+              8.395859565914277
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.1020014993544033,
+            "rotation_deg": 0.39935639922568117,
+            "delta_xyz_cm": [
+              0.011584820247312007,
+              0.09916013074975252,
+              0.020913303901483157
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 448,
+          "to_frame": 449,
+          "from_index": 447,
+          "to_index": 448,
+          "from_timestamp_ns": 1796642559905701667,
+          "to_timestamp_ns": 1796642559925703206,
+          "dt_ms": 20.001539,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 11.707549851356738,
+            "rotation_deg": 1.9321864477720283,
+            "delta_xyz_cm": [
+              8.177490980105933,
+              -8.121601385364297,
+              -2.057900806535145
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 1.1240366300464435,
+            "rotation_deg": 5.508592324739754,
+            "delta_xyz_cm": [
+              -0.3788702001458504,
+              0.9296103517951645,
+              0.5057077327497366
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 621,
+          "to_frame": 622,
+          "from_index": 620,
+          "to_index": 621,
+          "from_timestamp_ns": 1796642563365560335,
+          "to_timestamp_ns": 1796642563385684770,
+          "dt_ms": 20.124435,
+          "triggered_hands": [
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 0.9892520602889563,
+            "rotation_deg": 2.691311284630549,
+            "delta_xyz_cm": [
+              -0.15826184153861986,
+              -0.9715399143024913,
+              -0.09840235371096431
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 12.566216409097283,
+            "rotation_deg": 2.408467934450316,
+            "delta_xyz_cm": [
+              -1.410760771045154,
+              -12.473546314514332,
+              0.574622682124381
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 622,
+          "to_frame": 623,
+          "from_index": 621,
+          "to_index": 622,
+          "from_timestamp_ns": 1796642563385684770,
+          "to_timestamp_ns": 1796642563405546425,
+          "dt_ms": 19.861655,
+          "triggered_hands": [
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 0.9443630681907755,
+            "rotation_deg": 4.142861277547938,
+            "delta_xyz_cm": [
+              -0.2621018802902369,
+              -0.8932167246619053,
+              -0.15902229936482457
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 15.117551747199537,
+            "rotation_deg": 3.2451259681586913,
+            "delta_xyz_cm": [
+              -1.3246052665043935,
+              -15.04988373473433,
+              0.5355289797795152
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "205.h5",
+      "source_frames": 319,
+      "nominal_dt_ms": 19.9971525,
+      "valid_intervals": 312,
+      "excluded_long_gap_intervals": 6,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 2,
+      "jumps": [
+        {
+          "from_frame": 86,
+          "to_frame": 87,
+          "from_index": 85,
+          "to_index": 86,
+          "from_timestamp_ns": 1796642565945689506,
+          "to_timestamp_ns": 1796642565965693680,
+          "dt_ms": 20.004174,
+          "triggered_hands": [
+            "left",
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 37.31412643273954,
+            "rotation_deg": 78.33115583190883,
+            "delta_xyz_cm": [
+              22.692779317950233,
+              17.19993280733048,
+              -24.115225681892312
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 34.575206760450754,
+            "rotation_deg": 126.95839483941779,
+            "delta_xyz_cm": [
+              16.372773028342078,
+              -24.992911635769005,
+              -17.399183712374445
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 123,
+          "to_frame": 124,
+          "from_index": 122,
+          "to_index": 123,
+          "from_timestamp_ns": 1796642566725570119,
+          "to_timestamp_ns": 1796642566745597292,
+          "dt_ms": 20.027173,
+          "triggered_hands": [
+            "left",
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 47.524958226677796,
+            "rotation_deg": 49.11192899365138,
+            "delta_xyz_cm": [
+              6.867373000000001,
+              -46.719855100000004,
+              -5.35872951
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 55.30642105854107,
+            "rotation_deg": 61.361614465372384,
+            "delta_xyz_cm": [
+              30.8681339,
+              -45.5042362,
+              -5.94331622
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "207.h5",
+      "source_frames": 284,
+      "nominal_dt_ms": 19.999829,
+      "valid_intervals": 270,
+      "excluded_long_gap_intervals": 13,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 2,
+      "jumps": [
+        {
+          "from_frame": 214,
+          "to_frame": 215,
+          "from_index": 213,
+          "to_index": 214,
+          "from_timestamp_ns": 1796642581805687517,
+          "to_timestamp_ns": 1796642581825728671,
+          "dt_ms": 20.041154,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 13.375588509462268,
+            "rotation_deg": 1.7099721521807838,
+            "delta_xyz_cm": [
+              -6.300654921170408,
+              0.49227484915693603,
+              11.788374824872076
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.5956255531953857,
+            "rotation_deg": 4.984240653180094,
+            "delta_xyz_cm": [
+              0.566174795424681,
+              -0.15466477827365535,
+              -0.10146283559358514
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 238,
+          "to_frame": 239,
+          "from_index": 237,
+          "to_index": 238,
+          "from_timestamp_ns": 1796642582285665968,
+          "to_timestamp_ns": 1796642582305717485,
+          "dt_ms": 20.051517,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 19.38605559414581,
+            "rotation_deg": 3.6404129027145165,
+            "delta_xyz_cm": [
+              7.3947890076888445,
+              -4.715452771303083,
+              -17.288746403157354
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 1.000112485563999,
+            "rotation_deg": 5.503465491074082,
+            "delta_xyz_cm": [
+              0.9841226212411369,
+              -0.11091835107694291,
+              0.13937277186325003
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "212.h5",
+      "source_frames": 467,
+      "nominal_dt_ms": 19.999848,
+      "valid_intervals": 449,
+      "excluded_long_gap_intervals": 17,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 397,
+          "to_frame": 398,
+          "from_index": 396,
+          "to_index": 397,
+          "from_timestamp_ns": 1796642614605662528,
+          "to_timestamp_ns": 1796642614625677506,
+          "dt_ms": 20.014978,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 11.486316954934631,
+            "rotation_deg": 2.3982214459741376,
+            "delta_xyz_cm": [
+              -6.037134675462105,
+              -8.091155379231258,
+              -5.479204935817687
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.7689146488556036,
+            "rotation_deg": 1.491018284251629,
+            "delta_xyz_cm": [
+              -0.6570136589097194,
+              0.029299933600131292,
+              -0.39837708659237303
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "221.h5",
+      "source_frames": 414,
+      "nominal_dt_ms": 19.999874,
+      "valid_intervals": 401,
+      "excluded_long_gap_intervals": 12,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 402,
+          "to_frame": 403,
+          "from_index": 401,
+          "to_index": 402,
+          "from_timestamp_ns": 1796642705745695164,
+          "to_timestamp_ns": 1796642705765687200,
+          "dt_ms": 19.992036,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 31.824680383523475,
+            "rotation_deg": 2.710355267586577,
+            "delta_xyz_cm": [
+              16.790863943477934,
+              -26.415742186998635,
+              -5.752020015182216
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.7984556932836478,
+            "rotation_deg": 2.4365339290590917,
+            "delta_xyz_cm": [
+              0.687817875920649,
+              -0.40123165799098615,
+              -0.058747087816178385
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "231.h5",
+      "source_frames": 276,
+      "nominal_dt_ms": 20.000471,
+      "valid_intervals": 269,
+      "excluded_long_gap_intervals": 6,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 193,
+          "to_frame": 194,
+          "from_index": 192,
+          "to_index": 193,
+          "from_timestamp_ns": 1796642811145571048,
+          "to_timestamp_ns": 1796642811165690197,
+          "dt_ms": 20.119149,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 12.948134364221902,
+            "rotation_deg": 2.4271263102028957,
+            "delta_xyz_cm": [
+              -2.7662836632524943,
+              11.499421524731607,
+              -5.26926586963553
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.6607158306931165,
+            "rotation_deg": 2.1655554451133487,
+            "delta_xyz_cm": [
+              0.562409375034261,
+              -0.2796499122456793,
+              0.2050293402980429
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "233.h5",
+      "source_frames": 332,
+      "nominal_dt_ms": 19.998089,
+      "valid_intervals": 323,
+      "excluded_long_gap_intervals": 8,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 183,
+          "to_frame": 184,
+          "from_index": 182,
+          "to_index": 183,
+          "from_timestamp_ns": 1796642823265672438,
+          "to_timestamp_ns": 1796642823285657865,
+          "dt_ms": 19.985427,
+          "triggered_hands": [
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 0.15289763543184445,
+            "rotation_deg": 0.35660405185216015,
+            "delta_xyz_cm": [
+              0.08108538856271759,
+              0.032129455178374296,
+              -0.1255808297162555
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 12.927866424242781,
+            "rotation_deg": 4.734341503271622,
+            "delta_xyz_cm": [
+              -10.932586913259396,
+              -6.790851726474492,
+              1.221722757474732
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "236.h5",
+      "source_frames": 272,
+      "nominal_dt_ms": 19.999399,
+      "valid_intervals": 265,
+      "excluded_long_gap_intervals": 6,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 154,
+          "to_frame": 155,
+          "from_index": 153,
+          "to_index": 154,
+          "from_timestamp_ns": 1796642848125558168,
+          "to_timestamp_ns": 1796642848145801908,
+          "dt_ms": 20.24374,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 12.213647050996828,
+            "rotation_deg": 2.8287234611341763,
+            "delta_xyz_cm": [
+              -9.040765061172896,
+              -7.67725215446158,
+              -2.915054159327748
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.2565123245822923,
+            "rotation_deg": 1.1489691299034501,
+            "delta_xyz_cm": [
+              -0.1126473840430658,
+              0.20193211409788922,
+              -0.11105206358651039
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "24.h5",
+      "source_frames": 1081,
+      "nominal_dt_ms": 19.9994735,
+      "valid_intervals": 1048,
+      "excluded_long_gap_intervals": 32,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 2,
+      "jumps": [
+        {
+          "from_frame": 151,
+          "to_frame": 152,
+          "from_index": 150,
+          "to_index": 151,
+          "from_timestamp_ns": 1796631044285727772,
+          "to_timestamp_ns": 1796631044305689810,
+          "dt_ms": 19.962038,
+          "triggered_hands": [
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 0.015740290025597802,
+            "rotation_deg": 1.0062608231393737,
+            "delta_xyz_cm": [
+              -0.010071270203065844,
+              0.004665288402799339,
+              -0.011160704758458475
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 10.91991636333081,
+            "rotation_deg": 4.015611357650209,
+            "delta_xyz_cm": [
+              8.254592510242933,
+              1.8680274401886878,
+              6.900489066340397
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 393,
+          "to_frame": 394,
+          "from_index": 392,
+          "to_index": 393,
+          "from_timestamp_ns": 1796631049305657434,
+          "to_timestamp_ns": 1796631049325685677,
+          "dt_ms": 20.028243,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 14.45862523694742,
+            "rotation_deg": 19.43011088780601,
+            "delta_xyz_cm": [
+              13.745912385996132,
+              1.3864485344103161,
+              4.2637421217098055
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 2.2605001338555994,
+            "rotation_deg": 4.300786244174341,
+            "delta_xyz_cm": [
+              -1.8241847977647658,
+              1.295997756042507,
+              0.3203131203961047
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "242.h5",
+      "source_frames": 569,
+      "nominal_dt_ms": 19.9987085,
+      "valid_intervals": 545,
+      "excluded_long_gap_intervals": 23,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 3,
+      "jumps": [
+        {
+          "from_frame": 377,
+          "to_frame": 378,
+          "from_index": 376,
+          "to_index": 377,
+          "from_timestamp_ns": 1796642917005666797,
+          "to_timestamp_ns": 1796642917025673950,
+          "dt_ms": 20.007153,
+          "triggered_hands": [
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 0.34585365307797444,
+            "rotation_deg": 0.49367548442397824,
+            "delta_xyz_cm": [
+              -0.3184650114127457,
+              0.13358998997287055,
+              -0.01866816628134662
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 18.39147483256572,
+            "rotation_deg": 2.9664649865131025,
+            "delta_xyz_cm": [
+              -1.6820260243955796,
+              4.236912453516465,
+              17.817567393765945
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 535,
+          "to_frame": 536,
+          "from_index": 534,
+          "to_index": 535,
+          "from_timestamp_ns": 1796642920205707229,
+          "to_timestamp_ns": 1796642920225680613,
+          "dt_ms": 19.973384,
+          "triggered_hands": [
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 0.32023536443155376,
+            "rotation_deg": 1.0380394076336679,
+            "delta_xyz_cm": [
+              -0.20329434599674007,
+              -0.2458203577715765,
+              -0.02818597565141035
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 15.429768994786153,
+            "rotation_deg": 3.118993084516514,
+            "delta_xyz_cm": [
+              4.313946138126452,
+              2.1942850614966805,
+              14.651032489852053
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 544,
+          "to_frame": 545,
+          "from_index": 543,
+          "to_index": 544,
+          "from_timestamp_ns": 1796642920405654701,
+          "to_timestamp_ns": 1796642920425675644,
+          "dt_ms": 20.020943,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 28.62335019962264,
+            "rotation_deg": 3.1851522107226136,
+            "delta_xyz_cm": [
+              4.195850231424064,
+              -14.741738847149765,
+              24.173790626381532
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 1.6736302508496739,
+            "rotation_deg": 2.324858850234023,
+            "delta_xyz_cm": [
+              -0.2025380825257554,
+              -1.5127034171660165,
+              -0.6868368899383531
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "246.h5",
+      "source_frames": 491,
+      "nominal_dt_ms": 19.998699,
+      "valid_intervals": 483,
+      "excluded_long_gap_intervals": 7,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 5,
+      "jumps": [
+        {
+          "from_frame": 144,
+          "to_frame": 145,
+          "from_index": 143,
+          "to_index": 144,
+          "from_timestamp_ns": 1796642959265685918,
+          "to_timestamp_ns": 1796642959285687545,
+          "dt_ms": 20.001627,
+          "triggered_hands": [
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 0.022681683176515442,
+            "rotation_deg": 0.4754228361001807,
+            "delta_xyz_cm": [
+              -0.014238632247209443,
+              0.005613773246744185,
+              -0.016739344472908438
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 47.668892488119,
+            "rotation_deg": 3.4957980194074123,
+            "delta_xyz_cm": [
+              24.004757447396617,
+              40.446275055970396,
+              7.758464089772679
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 145,
+          "to_frame": 146,
+          "from_index": 144,
+          "to_index": 145,
+          "from_timestamp_ns": 1796642959285687545,
+          "to_timestamp_ns": 1796642959305705445,
+          "dt_ms": 20.0179,
+          "triggered_hands": [
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 0.0279967670806823,
+            "rotation_deg": 0.5662850787225432,
+            "delta_xyz_cm": [
+              -0.01513078694493929,
+              0.02348333316838657,
+              -0.0018469750132002638
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 19.474429501141667,
+            "rotation_deg": 1.5747537432686298,
+            "delta_xyz_cm": [
+              8.970329327560233,
+              16.86244116457794,
+              3.800614966186007
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 393,
+          "to_frame": 394,
+          "from_index": 392,
+          "to_index": 393,
+          "from_timestamp_ns": 1796642964305566292,
+          "to_timestamp_ns": 1796642964325702958,
+          "dt_ms": 20.136666,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 14.493009277529808,
+            "rotation_deg": 2.0140437720610462,
+            "delta_xyz_cm": [
+              10.892278687464827,
+              -5.585166418574304,
+              7.759606883727711
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.5320645039291952,
+            "rotation_deg": 1.4871100334809046,
+            "delta_xyz_cm": [
+              0.44758947875330624,
+              0.2264313217092732,
+              -0.17744055736994246
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 464,
+          "to_frame": 465,
+          "from_index": 463,
+          "to_index": 464,
+          "from_timestamp_ns": 1796642965725709869,
+          "to_timestamp_ns": 1796642965745707702,
+          "dt_ms": 19.997833,
+          "triggered_hands": [
+            "left",
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 51.168975823499075,
+            "rotation_deg": 29.682921421267345,
+            "delta_xyz_cm": [
+              -25.382917385302502,
+              44.184032670563724,
+              -4.662922774751795
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 58.2337784975538,
+            "rotation_deg": 80.35960472022296,
+            "delta_xyz_cm": [
+              14.216986445232093,
+              46.98041768286621,
+              -31.33513377762537
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 474,
+          "to_frame": 475,
+          "from_index": 473,
+          "to_index": 474,
+          "from_timestamp_ns": 1796642965925666082,
+          "to_timestamp_ns": 1796642965945679286,
+          "dt_ms": 20.013204,
+          "triggered_hands": [
+            "left",
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 51.88757338754003,
+            "rotation_deg": 30.167116799248376,
+            "delta_xyz_cm": [
+              30.241867900000003,
+              -42.0543551,
+              -3.03000249
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 68.51770565576658,
+            "rotation_deg": 55.90141207286679,
+            "delta_xyz_cm": [
+              43.4926271,
+              -52.93306,
+              1.0763527800000001
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "247.h5",
+      "source_frames": 540,
+      "nominal_dt_ms": 19.9987955,
+      "valid_intervals": 530,
+      "excluded_long_gap_intervals": 9,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 305,
+          "to_frame": 306,
+          "from_index": 304,
+          "to_index": 305,
+          "from_timestamp_ns": 1796642972745692966,
+          "to_timestamp_ns": 1796642972765669701,
+          "dt_ms": 19.976735,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 24.068887529565423,
+            "rotation_deg": 2.5363163892227316,
+            "delta_xyz_cm": [
+              16.3941136936787,
+              -15.502608612424728,
+              -8.379350172870268
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.5361774224441096,
+            "rotation_deg": 1.8322392123113433,
+            "delta_xyz_cm": [
+              0.40659316427622916,
+              -0.06812710509533478,
+              -0.34282200141470176
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "249.h5",
+      "source_frames": 595,
+      "nominal_dt_ms": 19.997239,
+      "valid_intervals": 585,
+      "excluded_long_gap_intervals": 9,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 3,
+      "jumps": [
+        {
+          "from_frame": 270,
+          "to_frame": 271,
+          "from_index": 269,
+          "to_index": 270,
+          "from_timestamp_ns": 1796643012365715059,
+          "to_timestamp_ns": 1796643012385680535,
+          "dt_ms": 19.965476,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 35.37390561086291,
+            "rotation_deg": 8.087738751821432,
+            "delta_xyz_cm": [
+              22.873331093273702,
+              -15.232658415040094,
+              22.273078827912983
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.014478752355780257,
+            "rotation_deg": 0.7864337726703621,
+            "delta_xyz_cm": [
+              -0.007845458391444245,
+              0.011985196215083026,
+              -0.0021066855707696196
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 424,
+          "to_frame": 425,
+          "from_index": 423,
+          "to_index": 424,
+          "from_timestamp_ns": 1796643015505711771,
+          "to_timestamp_ns": 1796643015525722768,
+          "dt_ms": 20.010997,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 15.605989983441958,
+            "rotation_deg": 4.51880784075264,
+            "delta_xyz_cm": [
+              -1.3792555130526674,
+              -1.4322763117702497,
+              -15.478797180651553
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.1446992524622717,
+            "rotation_deg": 0.6666979814474928,
+            "delta_xyz_cm": [
+              0.06814955221650747,
+              -0.12399554217559891,
+              0.03030870694056476
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 553,
+          "to_frame": 554,
+          "from_index": 552,
+          "to_index": 553,
+          "from_timestamp_ns": 1796643018105693420,
+          "to_timestamp_ns": 1796643018125672202,
+          "dt_ms": 19.978782,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 10.407159819126292,
+            "rotation_deg": 6.63859049677556,
+            "delta_xyz_cm": [
+              4.675083623239915,
+              -6.861737697967242,
+              6.274482000997848
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 1.0704692457569605,
+            "rotation_deg": 2.413088638161521,
+            "delta_xyz_cm": [
+              0.8286518832252722,
+              -0.6072520908224743,
+              0.3008078468564599
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "252.h5",
+      "source_frames": 628,
+      "nominal_dt_ms": 19.9871275,
+      "valid_intervals": 444,
+      "excluded_long_gap_intervals": 183,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 103,
+          "to_frame": 104,
+          "from_index": 102,
+          "to_index": 103,
+          "from_timestamp_ns": 1796611906329320594,
+          "to_timestamp_ns": 1796611906349297756,
+          "dt_ms": 19.977162,
+          "triggered_hands": [
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 0.9380310178713771,
+            "rotation_deg": 3.7124468480286597,
+            "delta_xyz_cm": [
+              0.7985600438198355,
+              0.4920986499341789,
+              -0.0065548177879110395
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 11.260568464731977,
+            "rotation_deg": 8.314468207732064,
+            "delta_xyz_cm": [
+              6.3425630450290384,
+              -7.770481872181373,
+              -5.117803009382923
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "256.h5",
+      "source_frames": 799,
+      "nominal_dt_ms": 19.9957875,
+      "valid_intervals": 565,
+      "excluded_long_gap_intervals": 233,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 229,
+          "to_frame": 230,
+          "from_index": 228,
+          "to_index": 229,
+          "from_timestamp_ns": 1796612701169295734,
+          "to_timestamp_ns": 1796612701189328186,
+          "dt_ms": 20.032452,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 18.514738791678948,
+            "rotation_deg": 6.411128113277555,
+            "delta_xyz_cm": [
+              5.952637063389381,
+              -10.081932346311905,
+              14.342813694671417
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.6210583873685641,
+            "rotation_deg": 4.497636697978756,
+            "delta_xyz_cm": [
+              -0.1729203815836201,
+              0.5915271246535249,
+              -0.07686171317990378
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "257.h5",
+      "source_frames": 1143,
+      "nominal_dt_ms": 19.9964595,
+      "valid_intervals": 746,
+      "excluded_long_gap_intervals": 396,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 1066,
+          "to_frame": 1067,
+          "from_index": 1065,
+          "to_index": 1066,
+          "from_timestamp_ns": 1796612785109278799,
+          "to_timestamp_ns": 1796612785129253833,
+          "dt_ms": 19.975034,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 14.363850959450353,
+            "rotation_deg": 6.755869778717901,
+            "delta_xyz_cm": [
+              -2.600843991130878,
+              12.85580800178095,
+              -5.855256231835301
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.312825971309743,
+            "rotation_deg": 0.24880023362266093,
+            "delta_xyz_cm": [
+              0.11785030339246579,
+              -0.24556810130155027,
+              -0.15384310819578317
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "260.h5",
+      "source_frames": 1143,
+      "nominal_dt_ms": 19.999768500000002,
+      "valid_intervals": 1112,
+      "excluded_long_gap_intervals": 30,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 913,
+          "to_frame": 914,
+          "from_index": 912,
+          "to_index": 913,
+          "from_timestamp_ns": 1796628520605725602,
+          "to_timestamp_ns": 1796628520625749005,
+          "dt_ms": 20.023403,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 14.040484645941723,
+            "rotation_deg": 13.872816726408296,
+            "delta_xyz_cm": [
+              12.910168493265124,
+              5.362325654948108,
+              -1.3069897240281272
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 1.4139883682513212,
+            "rotation_deg": 3.789024629284446,
+            "delta_xyz_cm": [
+              -0.6257077276605668,
+              1.1758153805825051,
+              -0.4746695017393708
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "271.h5",
+      "source_frames": 1081,
+      "nominal_dt_ms": 19.9994735,
+      "valid_intervals": 1048,
+      "excluded_long_gap_intervals": 32,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 2,
+      "jumps": [
+        {
+          "from_frame": 151,
+          "to_frame": 152,
+          "from_index": 150,
+          "to_index": 151,
+          "from_timestamp_ns": 1796631044285727772,
+          "to_timestamp_ns": 1796631044305689810,
+          "dt_ms": 19.962038,
+          "triggered_hands": [
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 0.015740290025597802,
+            "rotation_deg": 1.0062608231393737,
+            "delta_xyz_cm": [
+              -0.010071270203065844,
+              0.004665288402799339,
+              -0.011160704758458475
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 10.91991636333081,
+            "rotation_deg": 4.015611357650209,
+            "delta_xyz_cm": [
+              8.254592510242933,
+              1.8680274401886878,
+              6.900489066340397
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 393,
+          "to_frame": 394,
+          "from_index": 392,
+          "to_index": 393,
+          "from_timestamp_ns": 1796631049305657434,
+          "to_timestamp_ns": 1796631049325685677,
+          "dt_ms": 20.028243,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 14.45862523694742,
+            "rotation_deg": 19.43011088780601,
+            "delta_xyz_cm": [
+              13.745912385996132,
+              1.3864485344103161,
+              4.2637421217098055
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 2.2605001338555994,
+            "rotation_deg": 4.300786244174341,
+            "delta_xyz_cm": [
+              -1.8241847977647658,
+              1.295997756042507,
+              0.3203131203961047
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "276.h5",
+      "source_frames": 639,
+      "nominal_dt_ms": 19.99869,
+      "valid_intervals": 624,
+      "excluded_long_gap_intervals": 14,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 269,
+          "to_frame": 270,
+          "from_index": 268,
+          "to_index": 269,
+          "from_timestamp_ns": 1796631166245608063,
+          "to_timestamp_ns": 1796631166265565960,
+          "dt_ms": 19.957897,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 30.99800131705763,
+            "rotation_deg": 4.328135616746748,
+            "delta_xyz_cm": [
+              11.788092825608523,
+              28.459499821212468,
+              3.4603212442706255
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.3533290894160412,
+            "rotation_deg": 1.1068348226817037,
+            "delta_xyz_cm": [
+              -0.27882969498190646,
+              -0.05733658648110423,
+              -0.2093035175876427
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "277.h5",
+      "source_frames": 728,
+      "nominal_dt_ms": 19.9976795,
+      "valid_intervals": 702,
+      "excluded_long_gap_intervals": 25,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 3,
+      "jumps": [
+        {
+          "from_frame": 59,
+          "to_frame": 60,
+          "from_index": 58,
+          "to_index": 59,
+          "from_timestamp_ns": 1796631175345726302,
+          "to_timestamp_ns": 1796631175365706526,
+          "dt_ms": 19.980224,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 14.369043185257125,
+            "rotation_deg": 1.9289705704438196,
+            "delta_xyz_cm": [
+              1.6258536291108985,
+              12.753191040465381,
+              -6.417329687797306
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.2924137769449269,
+            "rotation_deg": 1.9584414137869308,
+            "delta_xyz_cm": [
+              -0.2730458380064782,
+              0.029644843461336466,
+              0.10036418958318924
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 202,
+          "to_frame": 203,
+          "from_index": 201,
+          "to_index": 202,
+          "from_timestamp_ns": 1796631178405673822,
+          "to_timestamp_ns": 1796631178425555304,
+          "dt_ms": 19.881482,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 13.794888211335007,
+            "rotation_deg": 1.1230184941585342,
+            "delta_xyz_cm": [
+              9.384033298457702,
+              9.47305935124405,
+              -3.5355348031767826
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.7338089464228658,
+            "rotation_deg": 0.9536016797768166,
+            "delta_xyz_cm": [
+              -0.35573366765498754,
+              -0.2263451275511573,
+              -0.6005805614410255
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 681,
+          "to_frame": 682,
+          "from_index": 680,
+          "to_index": 681,
+          "from_timestamp_ns": 1796631188285653430,
+          "to_timestamp_ns": 1796631188305664392,
+          "dt_ms": 20.010962,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 48.693113665626434,
+            "rotation_deg": 4.691571785783824,
+            "delta_xyz_cm": [
+              -16.32686733991126,
+              34.708894437308466,
+              29.99575583742361
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 1.1162318461321672,
+            "rotation_deg": 0.6124759244334808,
+            "delta_xyz_cm": [
+              -0.34158599378565313,
+              0.3173838738562203,
+              1.0141794810511167
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "288.h5",
+      "source_frames": 919,
+      "nominal_dt_ms": 19.998446,
+      "valid_intervals": 892,
+      "excluded_long_gap_intervals": 26,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 814,
+          "to_frame": 815,
+          "from_index": 813,
+          "to_index": 814,
+          "from_timestamp_ns": 1796631376005729587,
+          "to_timestamp_ns": 1796631376025680269,
+          "dt_ms": 19.950682,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 36.20476448409685,
+            "rotation_deg": 2.419920063704716,
+            "delta_xyz_cm": [
+              13.593941964485953,
+              -26.034854289834474,
+              21.170169468433546
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.5727841266724604,
+            "rotation_deg": 4.96693160859184,
+            "delta_xyz_cm": [
+              -0.46162021099313477,
+              -0.18275470669933674,
+              0.28563815177567986
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "29.h5",
+      "source_frames": 639,
+      "nominal_dt_ms": 19.99869,
+      "valid_intervals": 624,
+      "excluded_long_gap_intervals": 14,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 269,
+          "to_frame": 270,
+          "from_index": 268,
+          "to_index": 269,
+          "from_timestamp_ns": 1796631166245608063,
+          "to_timestamp_ns": 1796631166265565960,
+          "dt_ms": 19.957897,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 30.99800131705763,
+            "rotation_deg": 4.328135616746748,
+            "delta_xyz_cm": [
+              11.788092825608523,
+              28.459499821212468,
+              3.4603212442706255
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.3533290894160412,
+            "rotation_deg": 1.1068348226817037,
+            "delta_xyz_cm": [
+              -0.27882969498190646,
+              -0.05733658648110423,
+              -0.2093035175876427
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "291.h5",
+      "source_frames": 831,
+      "nominal_dt_ms": 19.999697,
+      "valid_intervals": 799,
+      "excluded_long_gap_intervals": 31,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 353,
+          "to_frame": 354,
+          "from_index": 352,
+          "to_index": 353,
+          "from_timestamp_ns": 1796631657745565460,
+          "to_timestamp_ns": 1796631657765552659,
+          "dt_ms": 19.987199,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 11.424357287374587,
+            "rotation_deg": 2.58234351602401,
+            "delta_xyz_cm": [
+              -1.1347640697256938,
+              -11.26781748281128,
+              -1.504838565993336
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 1.5560633114299136,
+            "rotation_deg": 6.872983542591534,
+            "delta_xyz_cm": [
+              -0.5176924770022135,
+              -1.435159346691959,
+              0.3060149964237861
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "292.h5",
+      "source_frames": 710,
+      "nominal_dt_ms": 19.999539,
+      "valid_intervals": 689,
+      "excluded_long_gap_intervals": 20,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 611,
+          "to_frame": 612,
+          "from_index": 610,
+          "to_index": 611,
+          "from_timestamp_ns": 1796631685185745252,
+          "to_timestamp_ns": 1796631685205686551,
+          "dt_ms": 19.941299,
+          "triggered_hands": [
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 0.369657734648892,
+            "rotation_deg": 1.5321675038996536,
+            "delta_xyz_cm": [
+              -0.11753200877284474,
+              0.08093344557692378,
+              -0.3410027053948659
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 10.410208094097765,
+            "rotation_deg": 3.7996260024444206,
+            "delta_xyz_cm": [
+              4.526222943834701,
+              -7.560614290557546,
+              -5.542819677252721
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "293.h5",
+      "source_frames": 992,
+      "nominal_dt_ms": 19.998935000000003,
+      "valid_intervals": 970,
+      "excluded_long_gap_intervals": 21,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 3,
+      "jumps": [
+        {
+          "from_frame": 464,
+          "to_frame": 465,
+          "from_index": 463,
+          "to_index": 464,
+          "from_timestamp_ns": 1796631697445681864,
+          "to_timestamp_ns": 1796631697465669076,
+          "dt_ms": 19.987212,
+          "triggered_hands": [
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 0.37703494085594236,
+            "rotation_deg": 1.302096747441851,
+            "delta_xyz_cm": [
+              -0.20584740768192647,
+              0.29854450688706485,
+              -0.10321515772614999
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 24.485928353045665,
+            "rotation_deg": 6.2931863253804705,
+            "delta_xyz_cm": [
+              23.93063334557311,
+              0.5789451444817859,
+              5.1526980806089355
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 849,
+          "to_frame": 850,
+          "from_index": 848,
+          "to_index": 849,
+          "from_timestamp_ns": 1796631705165672970,
+          "to_timestamp_ns": 1796631705185663658,
+          "dt_ms": 19.990688,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 14.534160557916046,
+            "rotation_deg": 8.554704041098425,
+            "delta_xyz_cm": [
+              -4.515292949760008,
+              -0.46575122337099706,
+              13.807136868267019
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 1.8887313633988954,
+            "rotation_deg": 3.3951600276660194,
+            "delta_xyz_cm": [
+              1.5241549663291445,
+              0.7491865894621977,
+              0.8264243800075453
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 850,
+          "to_frame": 851,
+          "from_index": 849,
+          "to_index": 850,
+          "from_timestamp_ns": 1796631705185663658,
+          "to_timestamp_ns": 1796631705205698482,
+          "dt_ms": 20.034824,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 11.563767543960193,
+            "rotation_deg": 3.6150258804277104,
+            "delta_xyz_cm": [
+              -4.923355633910757,
+              0.17739607472788768,
+              10.461826788159776
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 1.7888553563230096,
+            "rotation_deg": 3.449510853580281,
+            "delta_xyz_cm": [
+              1.356003054032765,
+              0.7534196279534779,
+              0.8908524386865532
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "295.h5",
+      "source_frames": 1250,
+      "nominal_dt_ms": 19.999401,
+      "valid_intervals": 1210,
+      "excluded_long_gap_intervals": 39,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 1091,
+          "to_frame": 1092,
+          "from_index": 1090,
+          "to_index": 1091,
+          "from_timestamp_ns": 1796631748785720377,
+          "to_timestamp_ns": 1796631748805728449,
+          "dt_ms": 20.008072,
+          "triggered_hands": [
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 1.8079906702343131,
+            "rotation_deg": 3.940918172572519,
+            "delta_xyz_cm": [
+              -0.8852843556829246,
+              1.5053835674776113,
+              -0.4678912138582741
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 10.474093885989648,
+            "rotation_deg": 3.6286577818116457,
+            "delta_xyz_cm": [
+              -3.8518221374617556,
+              9.358138092958114,
+              -2.7009924818502453
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "298.h5",
+      "source_frames": 667,
+      "nominal_dt_ms": 19.9985925,
+      "valid_intervals": 652,
+      "excluded_long_gap_intervals": 14,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 320,
+          "to_frame": 321,
+          "from_index": 319,
+          "to_index": 320,
+          "from_timestamp_ns": 1796631795485659893,
+          "to_timestamp_ns": 1796631795505657388,
+          "dt_ms": 19.997495,
+          "triggered_hands": [
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 1.63284589396248,
+            "rotation_deg": 3.42567252187988,
+            "delta_xyz_cm": [
+              0.5758068118499103,
+              1.2802622278962978,
+              0.834002911673203
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 16.158456565189006,
+            "rotation_deg": 5.540517159924846,
+            "delta_xyz_cm": [
+              -13.929831359191333,
+              -8.157944427226289,
+              -0.7095488678568638
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "299.h5",
+      "source_frames": 775,
+      "nominal_dt_ms": 19.999335,
+      "valid_intervals": 762,
+      "excluded_long_gap_intervals": 12,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 2,
+      "jumps": [
+        {
+          "from_frame": 356,
+          "to_frame": 357,
+          "from_index": 355,
+          "to_index": 356,
+          "from_timestamp_ns": 1796631810345715885,
+          "to_timestamp_ns": 1796631810365740036,
+          "dt_ms": 20.024151,
+          "triggered_hands": [
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 0.3085113225273696,
+            "rotation_deg": 5.731305623164764,
+            "delta_xyz_cm": [
+              0.06493471040101241,
+              -0.2531122762485097,
+              -0.16400272901699375
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 21.743519897328163,
+            "rotation_deg": 2.953233734803891,
+            "delta_xyz_cm": [
+              -12.167703939555553,
+              16.501398540774623,
+              -7.24095881519506
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 361,
+          "to_frame": 362,
+          "from_index": 360,
+          "to_index": 361,
+          "from_timestamp_ns": 1796631810445812269,
+          "to_timestamp_ns": 1796631810465668918,
+          "dt_ms": 19.856649,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 38.542932164435456,
+            "rotation_deg": 7.475970529431779,
+            "delta_xyz_cm": [
+              15.995174379892568,
+              20.572867020857213,
+              -28.398400640374575
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 1.8529160246436016,
+            "rotation_deg": 2.8131669059299234,
+            "delta_xyz_cm": [
+              -1.315582514963321,
+              1.2987937581552378,
+              0.12520069680647022
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "3.h5",
+      "source_frames": 628,
+      "nominal_dt_ms": 19.9871275,
+      "valid_intervals": 444,
+      "excluded_long_gap_intervals": 183,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 103,
+          "to_frame": 104,
+          "from_index": 102,
+          "to_index": 103,
+          "from_timestamp_ns": 1796611906329320594,
+          "to_timestamp_ns": 1796611906349297756,
+          "dt_ms": 19.977162,
+          "triggered_hands": [
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 0.9380310178713771,
+            "rotation_deg": 3.7124468480286597,
+            "delta_xyz_cm": [
+              0.7985600438198355,
+              0.4920986499341789,
+              -0.0065548177879110395
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 11.260568464731977,
+            "rotation_deg": 8.314468207732064,
+            "delta_xyz_cm": [
+              6.3425630450290384,
+              -7.770481872181373,
+              -5.117803009382923
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "30.h5",
+      "source_frames": 728,
+      "nominal_dt_ms": 19.9976795,
+      "valid_intervals": 702,
+      "excluded_long_gap_intervals": 25,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 3,
+      "jumps": [
+        {
+          "from_frame": 59,
+          "to_frame": 60,
+          "from_index": 58,
+          "to_index": 59,
+          "from_timestamp_ns": 1796631175345726302,
+          "to_timestamp_ns": 1796631175365706526,
+          "dt_ms": 19.980224,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 14.369043185257125,
+            "rotation_deg": 1.9289705704438196,
+            "delta_xyz_cm": [
+              1.6258536291108985,
+              12.753191040465381,
+              -6.417329687797306
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.2924137769449269,
+            "rotation_deg": 1.9584414137869308,
+            "delta_xyz_cm": [
+              -0.2730458380064782,
+              0.029644843461336466,
+              0.10036418958318924
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 202,
+          "to_frame": 203,
+          "from_index": 201,
+          "to_index": 202,
+          "from_timestamp_ns": 1796631178405673822,
+          "to_timestamp_ns": 1796631178425555304,
+          "dt_ms": 19.881482,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 13.794888211335007,
+            "rotation_deg": 1.1230184941585342,
+            "delta_xyz_cm": [
+              9.384033298457702,
+              9.47305935124405,
+              -3.5355348031767826
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.7338089464228658,
+            "rotation_deg": 0.9536016797768166,
+            "delta_xyz_cm": [
+              -0.35573366765498754,
+              -0.2263451275511573,
+              -0.6005805614410255
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 681,
+          "to_frame": 682,
+          "from_index": 680,
+          "to_index": 681,
+          "from_timestamp_ns": 1796631188285653430,
+          "to_timestamp_ns": 1796631188305664392,
+          "dt_ms": 20.010962,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 48.693113665626434,
+            "rotation_deg": 4.691571785783824,
+            "delta_xyz_cm": [
+              -16.32686733991126,
+              34.708894437308466,
+              29.99575583742361
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 1.1162318461321672,
+            "rotation_deg": 0.6124759244334808,
+            "delta_xyz_cm": [
+              -0.34158599378565313,
+              0.3173838738562203,
+              1.0141794810511167
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "342.h5",
+      "source_frames": 537,
+      "nominal_dt_ms": 16.32433,
+      "valid_intervals": 534,
+      "excluded_long_gap_intervals": 1,
+      "excluded_nonincreasing_intervals": 1,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 76,
+          "to_frame": 77,
+          "from_index": 75,
+          "to_index": 76,
+          "from_timestamp_ns": 1796636312749244405,
+          "to_timestamp_ns": 1796636312765644981,
+          "dt_ms": 16.400576,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 13.530331035442414,
+            "rotation_deg": 22.46819379815012,
+            "delta_xyz_cm": [
+              1.076003134278846,
+              3.879346286942388,
+              12.917536435778478
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.0,
+            "rotation_deg": 0.0,
+            "delta_xyz_cm": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "349.h5",
+      "source_frames": 611,
+      "nominal_dt_ms": 19.9989135,
+      "valid_intervals": 596,
+      "excluded_long_gap_intervals": 14,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 33,
+          "to_frame": 34,
+          "from_index": 32,
+          "to_index": 33,
+          "from_timestamp_ns": 1796636446785729603,
+          "to_timestamp_ns": 1796636446805723935,
+          "dt_ms": 19.994332,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 13.859753001409944,
+            "rotation_deg": 5.994298024965916,
+            "delta_xyz_cm": [
+              1.8807855225664063,
+              11.874292232487306,
+              -6.896128120596963
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 1.5736227946341041,
+            "rotation_deg": 4.001800458430264,
+            "delta_xyz_cm": [
+              0.20931377920047237,
+              1.3951710374790665,
+              -0.6971185105908815
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "362.h5",
+      "source_frames": 402,
+      "nominal_dt_ms": 19.998742,
+      "valid_intervals": 393,
+      "excluded_long_gap_intervals": 8,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 190,
+          "to_frame": 191,
+          "from_index": 189,
+          "to_index": 190,
+          "from_timestamp_ns": 1796636634045711964,
+          "to_timestamp_ns": 1796636634065730791,
+          "dt_ms": 20.018827,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 25.280089982733912,
+            "rotation_deg": 8.845982670097628,
+            "delta_xyz_cm": [
+              6.869709931417132,
+              6.432521069539224,
+              23.46300721738896
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.10157511537668326,
+            "rotation_deg": 0.12363997790836365,
+            "delta_xyz_cm": [
+              -0.05472894003411582,
+              0.00464221299998081,
+              -0.0854441165030775
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "41.h5",
+      "source_frames": 918,
+      "nominal_dt_ms": 19.99846,
+      "valid_intervals": 891,
+      "excluded_long_gap_intervals": 26,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 814,
+          "to_frame": 815,
+          "from_index": 813,
+          "to_index": 814,
+          "from_timestamp_ns": 1796631376005729587,
+          "to_timestamp_ns": 1796631376025680269,
+          "dt_ms": 19.950682,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 36.20476448409685,
+            "rotation_deg": 2.419920063704716,
+            "delta_xyz_cm": [
+              13.593941964485953,
+              -26.034854289834474,
+              21.170169468433546
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.5727841266724604,
+            "rotation_deg": 4.96693160859184,
+            "delta_xyz_cm": [
+              -0.46162021099313477,
+              -0.18275470669933674,
+              0.28563815177567986
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "425.h5",
+      "source_frames": 431,
+      "nominal_dt_ms": 20.000351,
+      "valid_intervals": 427,
+      "excluded_long_gap_intervals": 3,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 234,
+          "to_frame": 235,
+          "from_index": 233,
+          "to_index": 234,
+          "from_timestamp_ns": 1796641746485663474,
+          "to_timestamp_ns": 1796641746505665038,
+          "dt_ms": 20.001564,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 11.749279954126637,
+            "rotation_deg": 3.9308518416527973,
+            "delta_xyz_cm": [
+              0.7532715903343804,
+              -11.709451927647283,
+              0.6057201546542761
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.11892657519488904,
+            "rotation_deg": 0.4919866098788243,
+            "delta_xyz_cm": [
+              0.07318796505860466,
+              0.07297654299064281,
+              0.05883431168375241
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "428.h5",
+      "source_frames": 562,
+      "nominal_dt_ms": 19.999943000000002,
+      "valid_intervals": 548,
+      "excluded_long_gap_intervals": 13,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 228,
+          "to_frame": 229,
+          "from_index": 227,
+          "to_index": 228,
+          "from_timestamp_ns": 1796641774925675214,
+          "to_timestamp_ns": 1796641774945681473,
+          "dt_ms": 20.006259,
+          "triggered_hands": [
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 1.1871500325709992,
+            "rotation_deg": 1.5266396053701494,
+            "delta_xyz_cm": [
+              -0.6801388978227968,
+              -0.9440209400930744,
+              -0.23571326684661562
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 15.165917770645015,
+            "rotation_deg": 5.696392753722746,
+            "delta_xyz_cm": [
+              2.2589565250905346,
+              8.861074485831102,
+              12.098906405137214
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "433.h5",
+      "source_frames": 484,
+      "nominal_dt_ms": 19.999826,
+      "valid_intervals": 477,
+      "excluded_long_gap_intervals": 6,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 434,
+          "to_frame": 435,
+          "from_index": 433,
+          "to_index": 434,
+          "from_timestamp_ns": 1796642281245657072,
+          "to_timestamp_ns": 1796642281265689927,
+          "dt_ms": 20.032855,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 43.96407746078015,
+            "rotation_deg": 6.258942513413844,
+            "delta_xyz_cm": [
+              -8.93087320131045,
+              -39.843993733194,
+              16.295268461390584
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.2642004955669139,
+            "rotation_deg": 1.495863769798922,
+            "delta_xyz_cm": [
+              -0.18080447035861785,
+              -0.18448140314062383,
+              0.055482044405457634
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "438.h5",
+      "source_frames": 513,
+      "nominal_dt_ms": 19.999814,
+      "valid_intervals": 504,
+      "excluded_long_gap_intervals": 8,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 477,
+          "to_frame": 478,
+          "from_index": 476,
+          "to_index": 477,
+          "from_timestamp_ns": 1796642324905677481,
+          "to_timestamp_ns": 1796642324925656384,
+          "dt_ms": 19.978903,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 90.2450203173457,
+            "rotation_deg": 3.0025601561334105,
+            "delta_xyz_cm": [
+              86.53770965895336,
+              14.577017988579453,
+              21.045166799563773
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.9489954041808237,
+            "rotation_deg": 1.4695150370958157,
+            "delta_xyz_cm": [
+              0.8005289234481844,
+              0.4596585541777453,
+              -0.22013571598093964
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "44.h5",
+      "source_frames": 831,
+      "nominal_dt_ms": 19.999697,
+      "valid_intervals": 799,
+      "excluded_long_gap_intervals": 31,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 353,
+          "to_frame": 354,
+          "from_index": 352,
+          "to_index": 353,
+          "from_timestamp_ns": 1796631657745565460,
+          "to_timestamp_ns": 1796631657765552659,
+          "dt_ms": 19.987199,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 11.424357287374587,
+            "rotation_deg": 2.58234351602401,
+            "delta_xyz_cm": [
+              -1.1347640697256938,
+              -11.26781748281128,
+              -1.504838565993336
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 1.5560633114299136,
+            "rotation_deg": 6.872983542591534,
+            "delta_xyz_cm": [
+              -0.5176924770022135,
+              -1.435159346691959,
+              0.3060149964237861
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "446.h5",
+      "source_frames": 720,
+      "nominal_dt_ms": 19.9994235,
+      "valid_intervals": 698,
+      "excluded_long_gap_intervals": 21,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 653,
+          "to_frame": 654,
+          "from_index": 652,
+          "to_index": 653,
+          "from_timestamp_ns": 1796642436905765634,
+          "to_timestamp_ns": 1796642436925686469,
+          "dt_ms": 19.920835,
+          "triggered_hands": [
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 0.5168874546368498,
+            "rotation_deg": 4.163521846549727,
+            "delta_xyz_cm": [
+              0.08482265940911704,
+              -0.43900553258269204,
+              -0.25932971209160216
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 24.25435726425121,
+            "rotation_deg": 4.442854538329789,
+            "delta_xyz_cm": [
+              9.700017016330028,
+              -16.830465578145485,
+              14.523048736670388
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "447.h5",
+      "source_frames": 449,
+      "nominal_dt_ms": 19.999572,
+      "valid_intervals": 431,
+      "excluded_long_gap_intervals": 17,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 3,
+      "jumps": [
+        {
+          "from_frame": 74,
+          "to_frame": 75,
+          "from_index": 73,
+          "to_index": 74,
+          "from_timestamp_ns": 1796642440085682764,
+          "to_timestamp_ns": 1796642440105736114,
+          "dt_ms": 20.05335,
+          "triggered_hands": [
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 1.0373397023821456,
+            "rotation_deg": 3.042553345821975,
+            "delta_xyz_cm": [
+              0.3640212200695355,
+              0.6824903890709173,
+              0.6912084188601822
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 24.542120450190342,
+            "rotation_deg": 5.098294837734697,
+            "delta_xyz_cm": [
+              20.741042892934853,
+              5.960372814019532,
+              11.687547724950031
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 75,
+          "to_frame": 76,
+          "from_index": 74,
+          "to_index": 75,
+          "from_timestamp_ns": 1796642440105736114,
+          "to_timestamp_ns": 1796642440125715402,
+          "dt_ms": 19.979288,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 23.814609636964036,
+            "rotation_deg": 1.5351446307872418,
+            "delta_xyz_cm": [
+              1.114225401576506,
+              -16.708912772421876,
+              16.932405850293666
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 4.392871611335665,
+            "rotation_deg": 1.7505880203389066,
+            "delta_xyz_cm": [
+              3.9705190625407774,
+              1.3079148387383404,
+              1.3496881648318497
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 76,
+          "to_frame": 77,
+          "from_index": 75,
+          "to_index": 76,
+          "from_timestamp_ns": 1796642440125715402,
+          "to_timestamp_ns": 1796642440145685218,
+          "dt_ms": 19.969816,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 15.53902704283743,
+            "rotation_deg": 2.9604583272957257,
+            "delta_xyz_cm": [
+              0.763786292265599,
+              -10.199202188120806,
+              11.698472834674272
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 2.954082919855379,
+            "rotation_deg": 3.4475170835418267,
+            "delta_xyz_cm": [
+              2.7192927626830348,
+              1.1138630145044086,
+              0.3022613986603322
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "448.h5",
+      "source_frames": 938,
+      "nominal_dt_ms": 19.999428,
+      "valid_intervals": 920,
+      "excluded_long_gap_intervals": 17,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 263,
+          "to_frame": 264,
+          "from_index": 262,
+          "to_index": 263,
+          "from_timestamp_ns": 1796642453445659840,
+          "to_timestamp_ns": 1796642453465675973,
+          "dt_ms": 20.016133,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 14.60396854835675,
+            "rotation_deg": 2.531726911920093,
+            "delta_xyz_cm": [
+              7.900384552933564,
+              -12.250239576151268,
+              -0.8896356580415735
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.21924365541332044,
+            "rotation_deg": 0.9965285277537597,
+            "delta_xyz_cm": [
+              -0.12209219291208057,
+              -0.15503715334390647,
+              0.09552359892682086
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "449.h5",
+      "source_frames": 795,
+      "nominal_dt_ms": 19.997766,
+      "valid_intervals": 768,
+      "excluded_long_gap_intervals": 26,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 3,
+      "jumps": [
+        {
+          "from_frame": 358,
+          "to_frame": 359,
+          "from_index": 357,
+          "to_index": 358,
+          "from_timestamp_ns": 1796642474765676937,
+          "to_timestamp_ns": 1796642474785666978,
+          "dt_ms": 19.990041,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 12.384010811573596,
+            "rotation_deg": 1.1938635724749773,
+            "delta_xyz_cm": [
+              10.999265967332352,
+              -2.4485280445601574,
+              5.1365924868591994
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 1.0624630181231396,
+            "rotation_deg": 1.5827800378985217,
+            "delta_xyz_cm": [
+              0.16101115668535407,
+              -0.1283085400505551,
+              -1.042324321337783
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 359,
+          "to_frame": 360,
+          "from_index": 358,
+          "to_index": 359,
+          "from_timestamp_ns": 1796642474785666978,
+          "to_timestamp_ns": 1796642474805686501,
+          "dt_ms": 20.019523,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 17.620123581653324,
+            "rotation_deg": 2.0669322629974607,
+            "delta_xyz_cm": [
+              15.549861514515007,
+              -4.93397365911164,
+              6.657812391719453
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.9835848298883142,
+            "rotation_deg": 0.9828071981024502,
+            "delta_xyz_cm": [
+              0.12504194767218418,
+              -0.1132330216172283,
+              -0.9690107903032881
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 631,
+          "to_frame": 632,
+          "from_index": 630,
+          "to_index": 631,
+          "from_timestamp_ns": 1796642480305645442,
+          "to_timestamp_ns": 1796642480325660211,
+          "dt_ms": 20.014769,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 10.809160984278519,
+            "rotation_deg": 4.68565570828601,
+            "delta_xyz_cm": [
+              2.421724741540677,
+              -10.331389899907425,
+              2.058055683490982
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.06174506337392359,
+            "rotation_deg": 0.250772790329213,
+            "delta_xyz_cm": [
+              0.008915006860690288,
+              -0.056614548462128905,
+              -0.022973210619174306
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "45.h5",
+      "source_frames": 710,
+      "nominal_dt_ms": 19.999539,
+      "valid_intervals": 689,
+      "excluded_long_gap_intervals": 20,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 611,
+          "to_frame": 612,
+          "from_index": 610,
+          "to_index": 611,
+          "from_timestamp_ns": 1796631685185745252,
+          "to_timestamp_ns": 1796631685205686551,
+          "dt_ms": 19.941299,
+          "triggered_hands": [
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 0.369657734648892,
+            "rotation_deg": 1.5321675038996536,
+            "delta_xyz_cm": [
+              -0.11753200877284474,
+              0.08093344557692378,
+              -0.3410027053948659
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 10.410208094097765,
+            "rotation_deg": 3.7996260024444206,
+            "delta_xyz_cm": [
+              4.526222943834701,
+              -7.560614290557546,
+              -5.542819677252721
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "450.h5",
+      "source_frames": 753,
+      "nominal_dt_ms": 20.0005135,
+      "valid_intervals": 738,
+      "excluded_long_gap_intervals": 14,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 725,
+          "to_frame": 726,
+          "from_index": 724,
+          "to_index": 725,
+          "from_timestamp_ns": 1796642498905712889,
+          "to_timestamp_ns": 1796642498925678980,
+          "dt_ms": 19.966091,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 39.73583809168377,
+            "rotation_deg": 1.0645073987680218,
+            "delta_xyz_cm": [
+              3.3223902714072757,
+              -29.623344503069195,
+              -26.274626775378664
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.19427311277384102,
+            "rotation_deg": 0.23493900212459445,
+            "delta_xyz_cm": [
+              0.18074987880911875,
+              -0.07021230292965841,
+              0.011906140207486047
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "451.h5",
+      "source_frames": 689,
+      "nominal_dt_ms": 19.998331,
+      "valid_intervals": 674,
+      "excluded_long_gap_intervals": 14,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 228,
+          "to_frame": 229,
+          "from_index": 227,
+          "to_index": 228,
+          "from_timestamp_ns": 1796642504425699509,
+          "to_timestamp_ns": 1796642504445683300,
+          "dt_ms": 19.983791,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 14.73837190733125,
+            "rotation_deg": 2.8897699847583236,
+            "delta_xyz_cm": [
+              -0.8861179821671608,
+              -5.304438146636266,
+              13.722147694475561
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.42435157046747385,
+            "rotation_deg": 1.6069671888306467,
+            "delta_xyz_cm": [
+              0.24165391432638994,
+              0.020438077851784246,
+              -0.34822395957583047
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "453.h5",
+      "source_frames": 884,
+      "nominal_dt_ms": 19.999938,
+      "valid_intervals": 861,
+      "excluded_long_gap_intervals": 22,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 883,
+          "to_frame": 884,
+          "from_index": 882,
+          "to_index": 883,
+          "from_timestamp_ns": 1796642541525597477,
+          "to_timestamp_ns": 1796642541545581558,
+          "dt_ms": 19.984081,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 10.963189650183306,
+            "rotation_deg": 0.878100184783946,
+            "delta_xyz_cm": [
+              -0.5935042556361284,
+              0.18761838372730555,
+              10.94550498362299
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.7487140644032596,
+            "rotation_deg": 4.290003959767752,
+            "delta_xyz_cm": [
+              0.2815723165158156,
+              -0.26699444825661794,
+              0.6403153484083525
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "455.h5",
+      "source_frames": 652,
+      "nominal_dt_ms": 19.999578,
+      "valid_intervals": 644,
+      "excluded_long_gap_intervals": 7,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 4,
+      "jumps": [
+        {
+          "from_frame": 145,
+          "to_frame": 146,
+          "from_index": 144,
+          "to_index": 145,
+          "from_timestamp_ns": 1796642553685705855,
+          "to_timestamp_ns": 1796642553705684124,
+          "dt_ms": 19.978269,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 12.853238292692978,
+            "rotation_deg": 1.3118086283203698,
+            "delta_xyz_cm": [
+              -2.1437292935074668,
+              -9.493139705827193,
+              8.395859565914277
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.1020014993544033,
+            "rotation_deg": 0.39935639922568117,
+            "delta_xyz_cm": [
+              0.011584820247312007,
+              0.09916013074975252,
+              0.020913303901483157
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 448,
+          "to_frame": 449,
+          "from_index": 447,
+          "to_index": 448,
+          "from_timestamp_ns": 1796642559905701667,
+          "to_timestamp_ns": 1796642559925703206,
+          "dt_ms": 20.001539,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 11.707549851356738,
+            "rotation_deg": 1.9321864477720283,
+            "delta_xyz_cm": [
+              8.177490980105933,
+              -8.121601385364297,
+              -2.057900806535145
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 1.1240366300464435,
+            "rotation_deg": 5.508592324739754,
+            "delta_xyz_cm": [
+              -0.3788702001458504,
+              0.9296103517951645,
+              0.5057077327497366
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 621,
+          "to_frame": 622,
+          "from_index": 620,
+          "to_index": 621,
+          "from_timestamp_ns": 1796642563365560335,
+          "to_timestamp_ns": 1796642563385684770,
+          "dt_ms": 20.124435,
+          "triggered_hands": [
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 0.9892520602889563,
+            "rotation_deg": 2.691311284630549,
+            "delta_xyz_cm": [
+              -0.15826184153861986,
+              -0.9715399143024913,
+              -0.09840235371096431
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 12.566216409097283,
+            "rotation_deg": 2.408467934450316,
+            "delta_xyz_cm": [
+              -1.410760771045154,
+              -12.473546314514332,
+              0.574622682124381
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 622,
+          "to_frame": 623,
+          "from_index": 621,
+          "to_index": 622,
+          "from_timestamp_ns": 1796642563385684770,
+          "to_timestamp_ns": 1796642563405546425,
+          "dt_ms": 19.861655,
+          "triggered_hands": [
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 0.9443630681907755,
+            "rotation_deg": 4.142861277547938,
+            "delta_xyz_cm": [
+              -0.2621018802902369,
+              -0.8932167246619053,
+              -0.15902229936482457
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 15.117551747199537,
+            "rotation_deg": 3.2451259681586913,
+            "delta_xyz_cm": [
+              -1.3246052665043935,
+              -15.04988373473433,
+              0.5355289797795152
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "456.h5",
+      "source_frames": 319,
+      "nominal_dt_ms": 19.9971525,
+      "valid_intervals": 312,
+      "excluded_long_gap_intervals": 6,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 2,
+      "jumps": [
+        {
+          "from_frame": 86,
+          "to_frame": 87,
+          "from_index": 85,
+          "to_index": 86,
+          "from_timestamp_ns": 1796642565945689506,
+          "to_timestamp_ns": 1796642565965693680,
+          "dt_ms": 20.004174,
+          "triggered_hands": [
+            "left",
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 37.31412643273954,
+            "rotation_deg": 78.33115583190883,
+            "delta_xyz_cm": [
+              22.692779317950233,
+              17.19993280733048,
+              -24.115225681892312
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 34.575206760450754,
+            "rotation_deg": 126.95839483941779,
+            "delta_xyz_cm": [
+              16.372773028342078,
+              -24.992911635769005,
+              -17.399183712374445
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 123,
+          "to_frame": 124,
+          "from_index": 122,
+          "to_index": 123,
+          "from_timestamp_ns": 1796642566725570119,
+          "to_timestamp_ns": 1796642566745597292,
+          "dt_ms": 20.027173,
+          "triggered_hands": [
+            "left",
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 47.524958226677796,
+            "rotation_deg": 49.11192899365138,
+            "delta_xyz_cm": [
+              6.867373000000001,
+              -46.719855100000004,
+              -5.35872951
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 55.30642105854107,
+            "rotation_deg": 61.361614465372384,
+            "delta_xyz_cm": [
+              30.8681339,
+              -45.5042362,
+              -5.94331622
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "458.h5",
+      "source_frames": 284,
+      "nominal_dt_ms": 19.999829,
+      "valid_intervals": 270,
+      "excluded_long_gap_intervals": 13,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 2,
+      "jumps": [
+        {
+          "from_frame": 214,
+          "to_frame": 215,
+          "from_index": 213,
+          "to_index": 214,
+          "from_timestamp_ns": 1796642581805687517,
+          "to_timestamp_ns": 1796642581825728671,
+          "dt_ms": 20.041154,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 13.375588509462268,
+            "rotation_deg": 1.7099721521807838,
+            "delta_xyz_cm": [
+              -6.300654921170408,
+              0.49227484915693603,
+              11.788374824872076
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.5956255531953857,
+            "rotation_deg": 4.984240653180094,
+            "delta_xyz_cm": [
+              0.566174795424681,
+              -0.15466477827365535,
+              -0.10146283559358514
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 238,
+          "to_frame": 239,
+          "from_index": 237,
+          "to_index": 238,
+          "from_timestamp_ns": 1796642582285665968,
+          "to_timestamp_ns": 1796642582305717485,
+          "dt_ms": 20.051517,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 19.38605559414581,
+            "rotation_deg": 3.6404129027145165,
+            "delta_xyz_cm": [
+              7.3947890076888445,
+              -4.715452771303083,
+              -17.288746403157354
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 1.000112485563999,
+            "rotation_deg": 5.503465491074082,
+            "delta_xyz_cm": [
+              0.9841226212411369,
+              -0.11091835107694291,
+              0.13937277186325003
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "46.h5",
+      "source_frames": 992,
+      "nominal_dt_ms": 19.998935000000003,
+      "valid_intervals": 970,
+      "excluded_long_gap_intervals": 21,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 3,
+      "jumps": [
+        {
+          "from_frame": 464,
+          "to_frame": 465,
+          "from_index": 463,
+          "to_index": 464,
+          "from_timestamp_ns": 1796631697445681864,
+          "to_timestamp_ns": 1796631697465669076,
+          "dt_ms": 19.987212,
+          "triggered_hands": [
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 0.37703494085594236,
+            "rotation_deg": 1.302096747441851,
+            "delta_xyz_cm": [
+              -0.20584740768192647,
+              0.29854450688706485,
+              -0.10321515772614999
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 24.485928353045665,
+            "rotation_deg": 6.2931863253804705,
+            "delta_xyz_cm": [
+              23.93063334557311,
+              0.5789451444817859,
+              5.1526980806089355
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 849,
+          "to_frame": 850,
+          "from_index": 848,
+          "to_index": 849,
+          "from_timestamp_ns": 1796631705165672970,
+          "to_timestamp_ns": 1796631705185663658,
+          "dt_ms": 19.990688,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 14.534160557916046,
+            "rotation_deg": 8.554704041098425,
+            "delta_xyz_cm": [
+              -4.515292949760008,
+              -0.46575122337099706,
+              13.807136868267019
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 1.8887313633988954,
+            "rotation_deg": 3.3951600276660194,
+            "delta_xyz_cm": [
+              1.5241549663291445,
+              0.7491865894621977,
+              0.8264243800075453
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 850,
+          "to_frame": 851,
+          "from_index": 849,
+          "to_index": 850,
+          "from_timestamp_ns": 1796631705185663658,
+          "to_timestamp_ns": 1796631705205698482,
+          "dt_ms": 20.034824,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 11.563767543960193,
+            "rotation_deg": 3.6150258804277104,
+            "delta_xyz_cm": [
+              -4.923355633910757,
+              0.17739607472788768,
+              10.461826788159776
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 1.7888553563230096,
+            "rotation_deg": 3.449510853580281,
+            "delta_xyz_cm": [
+              1.356003054032765,
+              0.7534196279534779,
+              0.8908524386865532
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "463.h5",
+      "source_frames": 467,
+      "nominal_dt_ms": 19.999848,
+      "valid_intervals": 449,
+      "excluded_long_gap_intervals": 17,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 397,
+          "to_frame": 398,
+          "from_index": 396,
+          "to_index": 397,
+          "from_timestamp_ns": 1796642614605662528,
+          "to_timestamp_ns": 1796642614625677506,
+          "dt_ms": 20.014978,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 11.486316954934631,
+            "rotation_deg": 2.3982214459741376,
+            "delta_xyz_cm": [
+              -6.037134675462105,
+              -8.091155379231258,
+              -5.479204935817687
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.7689146488556036,
+            "rotation_deg": 1.491018284251629,
+            "delta_xyz_cm": [
+              -0.6570136589097194,
+              0.029299933600131292,
+              -0.39837708659237303
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "472.h5",
+      "source_frames": 414,
+      "nominal_dt_ms": 19.999874,
+      "valid_intervals": 401,
+      "excluded_long_gap_intervals": 12,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 402,
+          "to_frame": 403,
+          "from_index": 401,
+          "to_index": 402,
+          "from_timestamp_ns": 1796642705745695164,
+          "to_timestamp_ns": 1796642705765687200,
+          "dt_ms": 19.992036,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 31.824680383523475,
+            "rotation_deg": 2.710355267586577,
+            "delta_xyz_cm": [
+              16.790863943477934,
+              -26.415742186998635,
+              -5.752020015182216
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.7984556932836478,
+            "rotation_deg": 2.4365339290590917,
+            "delta_xyz_cm": [
+              0.687817875920649,
+              -0.40123165799098615,
+              -0.058747087816178385
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "48.h5",
+      "source_frames": 1249,
+      "nominal_dt_ms": 19.999397000000002,
+      "valid_intervals": 1209,
+      "excluded_long_gap_intervals": 39,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 1090,
+          "to_frame": 1091,
+          "from_index": 1089,
+          "to_index": 1090,
+          "from_timestamp_ns": 1796631748785720377,
+          "to_timestamp_ns": 1796631748805728449,
+          "dt_ms": 20.008072,
+          "triggered_hands": [
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 1.8079906702343131,
+            "rotation_deg": 3.940918172572519,
+            "delta_xyz_cm": [
+              -0.8852843556829246,
+              1.5053835674776113,
+              -0.4678912138582741
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 10.474093885989648,
+            "rotation_deg": 3.6286577818116457,
+            "delta_xyz_cm": [
+              -3.8518221374617556,
+              9.358138092958114,
+              -2.7009924818502453
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "482.h5",
+      "source_frames": 276,
+      "nominal_dt_ms": 20.000471,
+      "valid_intervals": 269,
+      "excluded_long_gap_intervals": 6,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 193,
+          "to_frame": 194,
+          "from_index": 192,
+          "to_index": 193,
+          "from_timestamp_ns": 1796642811145571048,
+          "to_timestamp_ns": 1796642811165690197,
+          "dt_ms": 20.119149,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 12.948134364221902,
+            "rotation_deg": 2.4271263102028957,
+            "delta_xyz_cm": [
+              -2.7662836632524943,
+              11.499421524731607,
+              -5.26926586963553
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.6607158306931165,
+            "rotation_deg": 2.1655554451133487,
+            "delta_xyz_cm": [
+              0.562409375034261,
+              -0.2796499122456793,
+              0.2050293402980429
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "484.h5",
+      "source_frames": 332,
+      "nominal_dt_ms": 19.998089,
+      "valid_intervals": 323,
+      "excluded_long_gap_intervals": 8,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 183,
+          "to_frame": 184,
+          "from_index": 182,
+          "to_index": 183,
+          "from_timestamp_ns": 1796642823265672438,
+          "to_timestamp_ns": 1796642823285657865,
+          "dt_ms": 19.985427,
+          "triggered_hands": [
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 0.15289763543184445,
+            "rotation_deg": 0.35660405185216015,
+            "delta_xyz_cm": [
+              0.08108538856271759,
+              0.032129455178374296,
+              -0.1255808297162555
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 12.927866424242781,
+            "rotation_deg": 4.734341503271622,
+            "delta_xyz_cm": [
+              -10.932586913259396,
+              -6.790851726474492,
+              1.221722757474732
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "487.h5",
+      "source_frames": 272,
+      "nominal_dt_ms": 19.999399,
+      "valid_intervals": 265,
+      "excluded_long_gap_intervals": 6,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 154,
+          "to_frame": 155,
+          "from_index": 153,
+          "to_index": 154,
+          "from_timestamp_ns": 1796642848125558168,
+          "to_timestamp_ns": 1796642848145801908,
+          "dt_ms": 20.24374,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 12.213647050996828,
+            "rotation_deg": 2.8287234611341763,
+            "delta_xyz_cm": [
+              -9.040765061172896,
+              -7.67725215446158,
+              -2.915054159327748
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.2565123245822923,
+            "rotation_deg": 1.1489691299034501,
+            "delta_xyz_cm": [
+              -0.1126473840430658,
+              0.20193211409788922,
+              -0.11105206358651039
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "493.h5",
+      "source_frames": 569,
+      "nominal_dt_ms": 19.9987085,
+      "valid_intervals": 545,
+      "excluded_long_gap_intervals": 23,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 3,
+      "jumps": [
+        {
+          "from_frame": 377,
+          "to_frame": 378,
+          "from_index": 376,
+          "to_index": 377,
+          "from_timestamp_ns": 1796642917005666797,
+          "to_timestamp_ns": 1796642917025673950,
+          "dt_ms": 20.007153,
+          "triggered_hands": [
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 0.34585365307797444,
+            "rotation_deg": 0.49367548442397824,
+            "delta_xyz_cm": [
+              -0.3184650114127457,
+              0.13358998997287055,
+              -0.01866816628134662
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 18.39147483256572,
+            "rotation_deg": 2.9664649865131025,
+            "delta_xyz_cm": [
+              -1.6820260243955796,
+              4.236912453516465,
+              17.817567393765945
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 535,
+          "to_frame": 536,
+          "from_index": 534,
+          "to_index": 535,
+          "from_timestamp_ns": 1796642920205707229,
+          "to_timestamp_ns": 1796642920225680613,
+          "dt_ms": 19.973384,
+          "triggered_hands": [
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 0.32023536443155376,
+            "rotation_deg": 1.0380394076336679,
+            "delta_xyz_cm": [
+              -0.20329434599674007,
+              -0.2458203577715765,
+              -0.02818597565141035
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 15.429768994786153,
+            "rotation_deg": 3.118993084516514,
+            "delta_xyz_cm": [
+              4.313946138126452,
+              2.1942850614966805,
+              14.651032489852053
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 544,
+          "to_frame": 545,
+          "from_index": 543,
+          "to_index": 544,
+          "from_timestamp_ns": 1796642920405654701,
+          "to_timestamp_ns": 1796642920425675644,
+          "dt_ms": 20.020943,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 28.62335019962264,
+            "rotation_deg": 3.1851522107226136,
+            "delta_xyz_cm": [
+              4.195850231424064,
+              -14.741738847149765,
+              24.173790626381532
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 1.6736302508496739,
+            "rotation_deg": 2.324858850234023,
+            "delta_xyz_cm": [
+              -0.2025380825257554,
+              -1.5127034171660165,
+              -0.6868368899383531
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "497.h5",
+      "source_frames": 491,
+      "nominal_dt_ms": 19.998699,
+      "valid_intervals": 483,
+      "excluded_long_gap_intervals": 7,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 5,
+      "jumps": [
+        {
+          "from_frame": 144,
+          "to_frame": 145,
+          "from_index": 143,
+          "to_index": 144,
+          "from_timestamp_ns": 1796642959265685918,
+          "to_timestamp_ns": 1796642959285687545,
+          "dt_ms": 20.001627,
+          "triggered_hands": [
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 0.022681683176515442,
+            "rotation_deg": 0.4754228361001807,
+            "delta_xyz_cm": [
+              -0.014238632247209443,
+              0.005613773246744185,
+              -0.016739344472908438
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 47.668892488119,
+            "rotation_deg": 3.4957980194074123,
+            "delta_xyz_cm": [
+              24.004757447396617,
+              40.446275055970396,
+              7.758464089772679
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 145,
+          "to_frame": 146,
+          "from_index": 144,
+          "to_index": 145,
+          "from_timestamp_ns": 1796642959285687545,
+          "to_timestamp_ns": 1796642959305705445,
+          "dt_ms": 20.0179,
+          "triggered_hands": [
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 0.0279967670806823,
+            "rotation_deg": 0.5662850787225432,
+            "delta_xyz_cm": [
+              -0.01513078694493929,
+              0.02348333316838657,
+              -0.0018469750132002638
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 19.474429501141667,
+            "rotation_deg": 1.5747537432686298,
+            "delta_xyz_cm": [
+              8.970329327560233,
+              16.86244116457794,
+              3.800614966186007
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 393,
+          "to_frame": 394,
+          "from_index": 392,
+          "to_index": 393,
+          "from_timestamp_ns": 1796642964305566292,
+          "to_timestamp_ns": 1796642964325702958,
+          "dt_ms": 20.136666,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 14.493009277529808,
+            "rotation_deg": 2.0140437720610462,
+            "delta_xyz_cm": [
+              10.892278687464827,
+              -5.585166418574304,
+              7.759606883727711
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.5320645039291952,
+            "rotation_deg": 1.4871100334809046,
+            "delta_xyz_cm": [
+              0.44758947875330624,
+              0.2264313217092732,
+              -0.17744055736994246
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 464,
+          "to_frame": 465,
+          "from_index": 463,
+          "to_index": 464,
+          "from_timestamp_ns": 1796642965725709869,
+          "to_timestamp_ns": 1796642965745707702,
+          "dt_ms": 19.997833,
+          "triggered_hands": [
+            "left",
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 51.168975823499075,
+            "rotation_deg": 29.682921421267345,
+            "delta_xyz_cm": [
+              -25.382917385302502,
+              44.184032670563724,
+              -4.662922774751795
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 58.2337784975538,
+            "rotation_deg": 80.35960472022296,
+            "delta_xyz_cm": [
+              14.216986445232093,
+              46.98041768286621,
+              -31.33513377762537
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 474,
+          "to_frame": 475,
+          "from_index": 473,
+          "to_index": 474,
+          "from_timestamp_ns": 1796642965925666082,
+          "to_timestamp_ns": 1796642965945679286,
+          "dt_ms": 20.013204,
+          "triggered_hands": [
+            "left",
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 51.88757338754003,
+            "rotation_deg": 30.167116799248376,
+            "delta_xyz_cm": [
+              30.241867900000003,
+              -42.0543551,
+              -3.03000249
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 68.51770565576658,
+            "rotation_deg": 55.90141207286679,
+            "delta_xyz_cm": [
+              43.4926271,
+              -52.93306,
+              1.0763527800000001
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "498.h5",
+      "source_frames": 540,
+      "nominal_dt_ms": 19.9987955,
+      "valid_intervals": 530,
+      "excluded_long_gap_intervals": 9,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 305,
+          "to_frame": 306,
+          "from_index": 304,
+          "to_index": 305,
+          "from_timestamp_ns": 1796642972745692966,
+          "to_timestamp_ns": 1796642972765669701,
+          "dt_ms": 19.976735,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 24.068887529565423,
+            "rotation_deg": 2.5363163892227316,
+            "delta_xyz_cm": [
+              16.3941136936787,
+              -15.502608612424728,
+              -8.379350172870268
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.5361774224441096,
+            "rotation_deg": 1.8322392123113433,
+            "delta_xyz_cm": [
+              0.40659316427622916,
+              -0.06812710509533478,
+              -0.34282200141470176
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "500.h5",
+      "source_frames": 595,
+      "nominal_dt_ms": 19.997239,
+      "valid_intervals": 585,
+      "excluded_long_gap_intervals": 9,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 3,
+      "jumps": [
+        {
+          "from_frame": 270,
+          "to_frame": 271,
+          "from_index": 269,
+          "to_index": 270,
+          "from_timestamp_ns": 1796643012365715059,
+          "to_timestamp_ns": 1796643012385680535,
+          "dt_ms": 19.965476,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 35.37390561086291,
+            "rotation_deg": 8.087738751821432,
+            "delta_xyz_cm": [
+              22.873331093273702,
+              -15.232658415040094,
+              22.273078827912983
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.014478752355780257,
+            "rotation_deg": 0.7864337726703621,
+            "delta_xyz_cm": [
+              -0.007845458391444245,
+              0.011985196215083026,
+              -0.0021066855707696196
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 424,
+          "to_frame": 425,
+          "from_index": 423,
+          "to_index": 424,
+          "from_timestamp_ns": 1796643015505711771,
+          "to_timestamp_ns": 1796643015525722768,
+          "dt_ms": 20.010997,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 15.605989983441958,
+            "rotation_deg": 4.51880784075264,
+            "delta_xyz_cm": [
+              -1.3792555130526674,
+              -1.4322763117702497,
+              -15.478797180651553
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.1446992524622717,
+            "rotation_deg": 0.6666979814474928,
+            "delta_xyz_cm": [
+              0.06814955221650747,
+              -0.12399554217559891,
+              0.03030870694056476
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 553,
+          "to_frame": 554,
+          "from_index": 552,
+          "to_index": 553,
+          "from_timestamp_ns": 1796643018105693420,
+          "to_timestamp_ns": 1796643018125672202,
+          "dt_ms": 19.978782,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 10.407159819126292,
+            "rotation_deg": 6.63859049677556,
+            "delta_xyz_cm": [
+              4.675083623239915,
+              -6.861737697967242,
+              6.274482000997848
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 1.0704692457569605,
+            "rotation_deg": 2.413088638161521,
+            "delta_xyz_cm": [
+              0.8286518832252722,
+              -0.6072520908224743,
+              0.3008078468564599
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "51.h5",
+      "source_frames": 667,
+      "nominal_dt_ms": 19.9985925,
+      "valid_intervals": 652,
+      "excluded_long_gap_intervals": 14,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 320,
+          "to_frame": 321,
+          "from_index": 319,
+          "to_index": 320,
+          "from_timestamp_ns": 1796631795485659893,
+          "to_timestamp_ns": 1796631795505657388,
+          "dt_ms": 19.997495,
+          "triggered_hands": [
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 1.63284589396248,
+            "rotation_deg": 3.42567252187988,
+            "delta_xyz_cm": [
+              0.5758068118499103,
+              1.2802622278962978,
+              0.834002911673203
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 16.158456565189006,
+            "rotation_deg": 5.540517159924846,
+            "delta_xyz_cm": [
+              -13.929831359191333,
+              -8.157944427226289,
+              -0.7095488678568638
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "52.h5",
+      "source_frames": 775,
+      "nominal_dt_ms": 19.999335,
+      "valid_intervals": 762,
+      "excluded_long_gap_intervals": 12,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 2,
+      "jumps": [
+        {
+          "from_frame": 356,
+          "to_frame": 357,
+          "from_index": 355,
+          "to_index": 356,
+          "from_timestamp_ns": 1796631810345715885,
+          "to_timestamp_ns": 1796631810365740036,
+          "dt_ms": 20.024151,
+          "triggered_hands": [
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 0.3085113225273696,
+            "rotation_deg": 5.731305623164764,
+            "delta_xyz_cm": [
+              0.06493471040101241,
+              -0.2531122762485097,
+              -0.16400272901699375
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 21.743519897328163,
+            "rotation_deg": 2.953233734803891,
+            "delta_xyz_cm": [
+              -12.167703939555553,
+              16.501398540774623,
+              -7.24095881519506
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        },
+        {
+          "from_frame": 361,
+          "to_frame": 362,
+          "from_index": 360,
+          "to_index": 361,
+          "from_timestamp_ns": 1796631810445812269,
+          "to_timestamp_ns": 1796631810465668918,
+          "dt_ms": 19.856649,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 38.542932164435456,
+            "rotation_deg": 7.475970529431779,
+            "delta_xyz_cm": [
+              15.995174379892568,
+              20.572867020857213,
+              -28.398400640374575
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 1.8529160246436016,
+            "rotation_deg": 2.8131669059299234,
+            "delta_xyz_cm": [
+              -1.315582514963321,
+              1.2987937581552378,
+              0.12520069680647022
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "6.h5",
+      "source_frames": 3590,
+      "nominal_dt_ms": 19.9975095,
+      "valid_intervals": 2591,
+      "excluded_long_gap_intervals": 998,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 433,
+          "to_frame": 434,
+          "from_index": 432,
+          "to_index": 433,
+          "from_timestamp_ns": 1796612111449279455,
+          "to_timestamp_ns": 1796612111469429398,
+          "dt_ms": 20.149943,
+          "triggered_hands": [
+            "right"
+          ],
+          "left": {
+            "displacement_cm": 0.029223974145382702,
+            "rotation_deg": 0.5494239766315536,
+            "delta_xyz_cm": [
+              -0.016326955257202326,
+              0.0010367680900686517,
+              -0.02421562117325768
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 72.761191292715,
+            "rotation_deg": 129.3969357743318,
+            "delta_xyz_cm": [
+              -54.97800188364654,
+              21.197489949782327,
+              -42.68813285968008
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    },
+    {
+      "file": "8.h5",
+      "source_frames": 799,
+      "nominal_dt_ms": 19.9957875,
+      "valid_intervals": 565,
+      "excluded_long_gap_intervals": 233,
+      "excluded_nonincreasing_intervals": 0,
+      "excluded_over_max_dt_intervals": 0,
+      "jump_count": 1,
+      "jumps": [
+        {
+          "from_frame": 229,
+          "to_frame": 230,
+          "from_index": 228,
+          "to_index": 229,
+          "from_timestamp_ns": 1796612701169295734,
+          "to_timestamp_ns": 1796612701189328186,
+          "dt_ms": 20.032452,
+          "triggered_hands": [
+            "left"
+          ],
+          "left": {
+            "displacement_cm": 18.514738791678948,
+            "rotation_deg": 6.411128113277555,
+            "delta_xyz_cm": [
+              5.952637063389381,
+              -10.081932346311905,
+              14.342813694671417
+            ],
+            "translation_exceeds_threshold": true,
+            "rotation_exceeds_threshold": false
+          },
+          "right": {
+            "displacement_cm": 0.6210583873685641,
+            "rotation_deg": 4.497636697978756,
+            "delta_xyz_cm": [
+              -0.1729203815836201,
+              0.5915271246535249,
+              -0.07686171317990378
+            ],
+            "translation_exceeds_threshold": false,
+            "rotation_exceeds_threshold": false
+          }
+        }
+      ]
+    }
+  ],
+  "errors": []
+}

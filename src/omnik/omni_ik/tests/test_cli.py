@@ -192,3 +192,48 @@ def test_policy_dispatch_passes_trajectory_length_without_joint_tokens(monkeypat
   assert calls["kwargs"]["horizon"] == 12
   for absent in ["tokens", "token_context", "token_checkpoint", "tokenizer"]:
     assert absent not in calls["kwargs"]
+
+
+def test_build2_defaults_use_full_local_eef_proposal_budget():
+  args = cli._parser().parse_args([
+    "build2", "--robot", "robot.json", "--input", "trajectories",
+    "--output", "local_paths",
+  ])
+  assert args.attempts_per_frame == 1000
+  assert args.position_tolerance == 0.02
+  assert args.orientation_tolerance_deg == 3.0
+  assert args.position_radius == 0.01
+  assert args.orientation_radius_deg == 1.5
+  assert args.ik_iterations == 80
+  assert args.candidates == 16
+  assert not hasattr(args, "joint_noise")
+
+
+def test_build2_dispatch_passes_local_eef_ik_options(monkeypatch):
+  calls = {}
+  module = ModuleType("omnik.omni_ik.data.build2")
+
+  def capture(*args, **kwargs):
+    calls.update(args=args, kwargs=kwargs)
+    return {"failures": []}
+
+  module.build2_directory = capture
+  monkeypatch.setitem(sys.modules, module.__name__, module)
+  result = cli.main([
+    "build2", "--robot", "robot.json", "--input", "trajectories",
+    "--output", "local_paths", "--candidates", "8", "--overwrite",
+    "--position-radius", "0.007", "--orientation-radius-deg", "1.0",
+    "--ik-iterations", "40",
+  ])
+  assert result == 0
+  assert calls["args"] == ("robot.json", "trajectories", "local_paths")
+  assert calls["kwargs"]["attempts_per_frame"] == 1000
+  assert calls["kwargs"]["position_tolerance"] == 0.02
+  assert calls["kwargs"]["orientation_tolerance"] == pytest.approx(np.deg2rad(3))
+  assert calls["kwargs"]["position_radius"] == 0.007
+  assert calls["kwargs"]["orientation_radius"] == pytest.approx(np.deg2rad(1.0))
+  assert calls["kwargs"]["ik_iterations"] == 40
+  assert calls["kwargs"]["overwrite"] is True
+  assert calls["kwargs"]["candidates"] == 8
+  for absent in ["joint_noise", "refine", "recovery"]:
+    assert absent not in calls["kwargs"]

@@ -79,7 +79,7 @@ Replace the two default strings, still left then right. One command can override
 
 ### IK Generation with IK_Gen
 
-IK Gen is our own offline inverse-kinematics library, inspired by PolicyIK: an end-effector trajectory is turned into whole-body joint supervision instead of one analytic IK solution. We first sample a finite library of valid configurations. For each frame, search retrieves a few nearby library seeds, refines them onto the recorded wrists, and keeps several of those poses. A finite beam search then links the poses across time. Its cost is squared joint velocity plus squared acceleration, so the surviving paths stay smooth, and it returns up to `--top-k` complete paths. The beam only sees the retained seeds, so this is not every IK solution and not a continuous-space global optimum.
+IK Gen is our own offline inverse-kinematics library, inspired by PolicyIK: an end-effector trajectory is turned into whole-body joint supervision instead of one analytic IK solution. We first sample a finite library of valid configurations. Search retrieves and refines library seeds at frame zero, then continues from reachable preceding poses. If continuation fails, it retrieves fresh solutions and re-searches the preceding 0.5–1 second window. The beam retains both low-cost histories and distinct whole-body poses. Its cost is squared joint velocity plus squared acceleration, so the surviving paths stay smooth, and it returns up to `--top-k` complete paths. The beam only sees the retained seeds, so this is not every IK solution and not a continuous-space global optimum.
 
 #### Build the library
 
@@ -137,7 +137,7 @@ python -m omnik.omni_ik search \
   --max-edge-evaluations 200000
 ```
 
-`--nodes` is how many trajectories to search at once. `1` searches one episode at a time and keeps the frame progress bar. That writes `datasets/umi_cloth_fold_test/joints/episode_000000.npz` and one file per remaining episode. One failed episode does not remove results that already succeeded. `--input` can also be a named-joint motion directory; `--clip` selects one clip there and does not apply to these NPZ files or to a folder.
+`--nodes` is the number of trajectory worker processes, capped by the number of input episodes. `1` keeps the frame progress bar. With no `--clip`, each episode is searched as one complete trajectory. Add `--clip` (a boolean flag, with no numeric argument) to resolve relative poses and resample the whole input first, then independently search 2-second windows. Adjacent windows share one boundary frame; the final shorter window is retained. Clip outputs are named `episode_000000_clip_000000.npz`, etc. For a single input, `--clip --output` takes a directory; without `--output`, it uses `<episode>_clips/`. Folder inputs use `joints/` by default. Independently solved clips do not guarantee joint continuity across their boundary. Use `--overwrite` to replace existing search outputs (`--force` remains an alias). One failed episode or clip does not remove successful outputs. `--input` also accepts a named-joint motion directory containing one motion.
 
 What the flags do:
 
@@ -154,6 +154,36 @@ What the flags do:
 The output NPZ stacks one entry per path for `qpos`, `qvel`, `qacc`, `joint_pos`, `eef_poses`, `position_error_m`, and `orientation_error_rad`. `path_cost[P]` is the search cost. `time_s[T]` is the resampled clock. `metadata_json` records `returned_paths`, `requested_top_k`, and the tolerances.
 
 `ik_gen complete` is the single-path variant. It keeps the original timestamps, does not resample, and writes `qpos` with shape `[T, nq]`. Its `--candidates` flag is still only the per-frame seed count. Use `search` when one end-effector trajectory should produce several joint solutions.
+
+#### Build candidates along the input trajectory
+
+`build2` takes a trajectory directory and matches the local EEF motion between adjacent frames. It creates EEF target proposals around the requested motion from each preceding reachable joint pose, solves them with local numerical IK, and connects accepted joint poses into complete paths. Absolute EEF targets and the first frame's EEF pose are not constraints. It does not require a workspace library or a preceding `build` command. Each episode is normalized and resampled as a whole at 30 Hz; frames from different episodes are never connected.
+
+```bash
+python -m omnik.omni_ik build2 \
+  --robot src/omnik/ik_gen/examples/bi_home.json \
+  --input datasets/umi_cloth_fold_test \
+  --input-basis pico \
+  --output outputs/ik_gen/bi_home_build2 \
+  --fps 30 --candidates 16 --top-k 8 --beam-width 64 \
+  --position-radius 0.01 --orientation-radius-deg 1.5 \
+  --ik-iterations 80 --attempts-per-frame 1000 \
+  --position-tolerance 0.02 --orientation-tolerance-deg 3 \
+  --max-edge-evaluations 2000000 \
+  --nodes 1 --seed 0
+```
+
+The first joint pose is fixed to input `qpos[0]` when provided, otherwise to the configured neutral pose. Only `robot.valid` is checked there: the first input EEF pose and the frame-zero delta are ignored, and no IK or refinement initializes the robot. Use `--candidates 8` to retain at most eight distinct joint poses at subsequent frames, or `16` for at most sixteen. Each continuation frame uses the full `--attempts-per-frame` proposal budget (1000 by default), even after enough candidates have been found. For each reachable parent, the exact unperturbed EEF target is tried first; the remaining proposals perturb EEF translation within `--position-radius 0.01` metres and orientation within `--orientation-radius-deg 1.5` degrees. Every proposal is solved by `robot.refine`, initialized from its corresponding parent's joint pose, with at most `--ik-iterations 80` iterations. IK uses 1 mm / 0.2° precision, or tighter values if the acceptance tolerances require them. It respects active-joint limits and keeps locked joints fixed. Proposal radii must not exceed their corresponding acceptance tolerances. This replaces random perturbation and rejection sampling in the full joint space.
+
+For each hand and continuation frame `t`, the input local increment is `delta_target[t] = inverse(T_input[t-1]) @ T_input[t]`. Its unperturbed target for a parent is `T_FK(q_prev) @ delta_target[t]`. A solved proposal `q` produces `delta_actual = inverse(T_FK(q_prev)) @ T_FK(q)`. Final FK translation and shortest-arc rotation errors are measured against the original, unperturbed requested increment and must stay within `--position-tolerance 0.02` metres and `--orientation-tolerance-deg 3` degrees. The perturbed EEF target guides IK and does not replace this acceptance target. Collision and connection checks still apply. Candidates and beam paths prioritize delta tracking error, then joint smoothness, so a small requested movement is not treated as equivalent to standing still merely because both fall inside the acceptance tolerance. Later frames use their actual reachable parents, without a global fresh seed or restart from neutral.
+
+Relative EEF inputs default to `--input-basis pico`. Before normalization and resampling, `build2` applies the fixed basis change `M = [[0,-1,0],[-1,0,0],[0,0,-1]]`: `delta_p_robot = M @ delta_p_pico` and `delta_R_robot = M @ delta_R_pico @ M.T`. This swaps x/y and negates all three axes. For wxyz quaternions the same rotation mapping is `(w,x,y,z) -> (w,-y,-x,-z)`. Local deltas are then extracted from adjacent resampled poses. Relative input already in the robot basis must use `--input-basis robot`. Explicit absolute/world inputs bypass this basis mapping and supply local deltas from adjacent poses directly; their absolute placement does not constrain the robot. Relative inputs require wxyz quaternion order, and the `input_basis_transform_json` marker prevents applying this mapping twice.
+
+The beam checks frame connections and keeps paths with small delta errors and distinct postures. There is no window recovery: if no reachable candidate survives at a frame, the episode is reported as failed. Successful episodes are written to `joints/<episode>.npz`, retaining fields such as `qpos`, `qvel` and `qacc`; trajectory-local candidates are written separately to `libraries/<episode>.npz`. The new `target_eef_deltas`, `delta_position_error_m`, and `delta_orientation_error_rad` fields describe the local tracking task. `step_target_eef_poses` records the per-candidate target for each step, obtained by applying the requested delta to that candidate's actual parent EEF pose. The existing `target_eef_poses` field is only a nominal trajectory integrated from the initial joint pose; its absolute error is not constrained, and drift can accumulate. `summary.json` records outputs and failures. `--nodes` processes independent episodes in parallel, and `--overwrite` replaces existing outputs (`--force` is an alias).
+
+The existing training loader still treats EEF references as absolute tracking targets. This change only implements delta-based data generation; it does not change training or automatically align the loader and reward with these new delta fields.
+
+`--candidates` is an upper bound: IK can find fewer distinct poses. This is finite local numerical IK followed by discrete kinematic path checks; it does not enumerate all IK branches, certify a global motion plan, or check dynamic stability. The finite proposal and edge budgets do not guarantee a solution for every reachable target, and target jumps, joint limits or collisions can still prevent a continuous path. Failed episodes are reported rather than saved as successful partial trajectories. A budget of 1000 numerical IK solves per continuation frame costs substantially more than 1000 FK evaluations; use the progress and summary to assess runtime on the chosen robot and trajectories.
 
 ### Train
 
@@ -271,3 +301,5 @@ For `bi_home.json` that file is 18 DOF: state history `[B, 10, 36]` and a 5-fram
 ## Teleop
 
 Details in [README_TELEOP.md](./teleop/README_TELEOP.md)
+
+Whole-trajectory IK with hard pose tolerances: see [build_roto](docs/build_roto.md).

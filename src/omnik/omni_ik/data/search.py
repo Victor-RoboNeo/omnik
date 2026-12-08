@@ -461,8 +461,8 @@ def search_trajectories(
   beam_width=64,
   candidates=12,
   retrieval_count=48,
-  position_tolerance=0.01,
-  orientation_tolerance=np.pi / 90,
+  position_tolerance=0.03,
+  orientation_tolerance=np.deg2rad(5),
   max_velocity=None,
   max_acceleration=None,
   velocity_weight=1.0,
@@ -978,7 +978,5 @@ def search_trajectories(
     metadata["resampling"] = json.loads(
       str(np.asarray(trajectory["resampling_metadata_json"]).item())
     )
-  if "clip_metadata_json" in trajectory:
-    metadata["clip"] = json.loads(str(np.asarray(trajectory["clip_metadata_json"]).item()))
   result["metadata_json"] = np.asarray(json.dumps(metadata, allow_nan=False))
   return result
