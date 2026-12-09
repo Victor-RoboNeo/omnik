@@ -30,6 +30,8 @@ class ReplayBuffer:
     self.num_envs = num_envs
     self.device = device
     self._step = 0
+    self._sample_version = 0
+    self._window_cache: dict[tuple, tuple] = {}
     self._storage = TensorDict(
       {
         name: torch.zeros(
@@ -50,6 +52,23 @@ class ReplayBuffer:
     self._storage[:, self._step] = td
     self._step = (self._step + 1) % self.buffer_size
     self.num_transitions = min(self.buffer_size, self.num_transitions + 1)
+    self._sample_version += 1
+
+  def _cached_distribution(self, kind, length, eligible_field, build):
+    """Reuse one insert's valid-window CDF. Sampling itself stays uncached."""
+    key = (kind, length, eligible_field)
+    cached = self._window_cache.get(key)
+    if cached is not None and cached[0] == self._sample_version:
+      if cached[2] is not None:
+        raise cached[2]
+      return cached[1]
+    try:
+      payload = build()
+    except RuntimeError as error:
+      self._window_cache[key] = (self._sample_version, None, error)
+      raise
+    self._window_cache[key] = (self._sample_version, payload, None)
+    return payload
 
   def sample_causal(
     self, sequence_length: int, batch_size: int, *, eligible_field: str | None = None
@@ -80,12 +99,17 @@ class ReplayBuffer:
     else:
       # Some task adapters require a full future goal window at the sampled
       # current frame. Eligibility affects that frame only, never its history.
-      age = torch.arange(T, device=dev)
-      eligible = self._storage[eligible_field][:, (base + age) % T] & (age < n)
-      csum = eligible.cumsum(dim=1, dtype=torch.long)
-      total = csum[:, -1]
-      if not (total > 0).any():
-        raise RuntimeError("no eligible current frames in replay")
+      def build_eligible():
+        age = torch.arange(T, device=dev)
+        eligible = self._storage[eligible_field][:, (base + age) % T] & (age < n)
+        csum = eligible.cumsum(dim=1, dtype=torch.long)
+        total = csum[:, -1]
+        if not (total > 0).any():
+          raise RuntimeError("no eligible current frames in replay")
+        return csum, total
+      csum, total = self._cached_distribution(
+        "sample_causal", L, eligible_field, build_eligible
+      )
       env_idx = torch.multinomial((total > 0).float(), B, replacement=True)
       u = (torch.rand(B, device=dev) * total[env_idx].float()).long()
       current_age = torch.searchsorted(csum[env_idx], u[:, None], right=True).squeeze(-1)
@@ -114,19 +138,24 @@ class ReplayBuffer:
     # Index by age (0 = oldest filled, n-1 = newest); slot = (base + age) % T.
     # In age-space windows are linear, so wrap and warm-up collapse into one predicate.
     base = self._step if n == T else 0
-    ages = torch.arange(T, device=dev)
-    ended = (self._storage["terminated"] | self._storage["truncated"])[
-      :, (base + ages) % T
-    ].long()
-    # Interior [a, a+L-2] is done-free iff c[a+L-1] == c[a] (c is cumsum with leading 0).
-    c = torch.cat(
-      [ended.new_zeros(E, 1), ended.cumsum(1), ended.new_zeros(E, L - 1)], dim=1
-    )
-    valid = (c[:, L - 1 : L - 1 + T] == c[:, :T]) & (ages + L - 1 < n)
-    csum = valid.cumsum(dim=1, dtype=torch.long)
-    total = csum[:, -1]
-    if not (total > 0).any():
-      raise RuntimeError(f"no valid sequences L={L} n={n}")
+
+    def build_windows():
+      ages = torch.arange(T, device=dev)
+      ended = (self._storage["terminated"] | self._storage["truncated"])[
+        :, (base + ages) % T
+      ].long()
+      # Interior [a, a+L-2] is done-free iff c[a+L-1] == c[a] (c is cumsum with leading 0).
+      c = torch.cat(
+        [ended.new_zeros(E, 1), ended.cumsum(1), ended.new_zeros(E, L - 1)], dim=1
+      )
+      valid = (c[:, L - 1 : L - 1 + T] == c[:, :T]) & (ages + L - 1 < n)
+      csum = valid.cumsum(dim=1, dtype=torch.long)
+      total = csum[:, -1]
+      if not (total > 0).any():
+        raise RuntimeError(f"no valid sequences L={L} n={n}")
+      return csum, total
+
+    csum, total = self._cached_distribution("sample", L, None, build_windows)
     env_idx = torch.multinomial((total > 0).float(), B, replacement=True)
     u = (torch.rand(B, device=dev) * total[env_idx].float()).long()
     age_start = torch.searchsorted(csum[env_idx], u[:, None], right=True).squeeze(-1)

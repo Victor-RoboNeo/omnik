@@ -49,5 +49,5 @@
         ]
     },
     "real": true,
-    "policy_path": "checkpoints/t1_bimanual/inverse_policy_best.pt"
+    "policy_path": "checkpoints/data_150/policy_best.pt"
 }

@@ -30,6 +30,18 @@ _PARTS = (
   "astribot_chassis",
 )
 
+# move_to_home writes every body part. Priority 1 matches the live controller
+# and outranks a background holder at the SDK default of 2.
+_CONTROL_PARTS = (
+  "astribot_chassis",
+  "astribot_torso",
+  "astribot_head",
+  "astribot_arm_left",
+  "astribot_arm_right",
+  "astribot_gripper_left",
+  "astribot_gripper_right",
+)
+
 _connection = None
 
 
@@ -243,6 +255,14 @@ def _require_astribot_interfaces(parts: list[str]) -> None:
     print(f"get_current_joints_position topic: {state}")
 
 
+def _acquire_control(robot) -> None:
+  """Hold the whole-body lease before a motion command."""
+  result = robot.acquire_control(objects=list(_CONTROL_PARTS), priority=1)
+  print(f"control: {result}", flush=True)
+  if not isinstance(result, dict) or result.get("granted") is not True:
+    raise RuntimeError(f"control was not granted: {result}")
+
+
 def _read_joints(robot) -> None:
   names = list(robot.whole_body_names)
   values = robot.get_current_joints_position()
@@ -280,6 +300,7 @@ def _connect_astribot_t1(neutral: dict[str, float] | None) -> RobotConnection:
   robot = Astribot(node_name="omnik_control")
   try:
     # The SDK client already subscribes to joint state. T1 needs no second receiver.
+    _acquire_control(robot)
     _read_joints(robot)
     if neutral is not None:
       print("move_to_home")
@@ -307,6 +328,7 @@ def main(argv: list[str] | None = None) -> int:
     while True:
       current = _request_id()
       if current != done:
+        _acquire_control(connection.robot)
         print("move_to_home")
         print(connection.robot.move_to_home())
         _finish_home(current)

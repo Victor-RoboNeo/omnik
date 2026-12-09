@@ -779,6 +779,7 @@ def train_inverse_policy(
     return metrics
 
   final_update = {} if resume is None else checkpoint["metrics"].get("final_update", {})
+  reported_update = final_update
   should_train = Ratio(num_envs / wm_cfg.num_batches / wm_cfg.batch_size
                        / wm_cfg.horizon * replay_ratio)
   if start_step:
@@ -849,24 +850,27 @@ def train_inverse_policy(
         print(json.dumps(_nonfinite_training_diagnostic(
           rank, step + 1, final_update, learner, diagnostic_batches)), flush=True)
         raise FloatingPointError("Nonfinite learner metrics on at least one rank")
-      final_update = distributed_training.mean_stats(final_update)
-    if ((step + 1) % save_interval == 0 or step + 1 == steps
-        or (learner_updates == 1 and last_saved_updates != learner_updates)):
+    save_due = ((step + 1) % save_interval == 0 or step + 1 == steps
+                or (learner_updates == 1 and last_saved_updates != learner_updates))
+    log_due = (step + 1) % 100 == 0
+    if learner_updates and (log_due or save_due):
+      reported_update = distributed_training.mean_stats(final_update)
+    if save_due:
       if not learner_updates:
         continue
       progress = {"steps": step + 1, "target_steps": steps, "status": "running",
-                  "final_update": {key: float(value) for key, value in final_update.items()}}
+                  "final_update": {key: float(value) for key, value in reported_update.items()}}
       progress = save_checkpoint(step + 1, progress)
       if rank == 0:
         print(json.dumps({"stage": "policy", **progress}), flush=True)
-    elif rank == 0 and (step + 1) % 100 == 0:
+    elif rank == 0 and log_due:
       print(json.dumps({"stage": "policy_progress", "steps": step + 1,
         "physical_control_step": step + 1, "learner_updates": learner_updates,
         "wm_update_steps": wm_update_steps, "elapsed_s": time.monotonic() - started,
         "step_unit": "physical_control_step", "target_steps": steps,
         **({"joint_goal_dropout_probability": joint_goal_dropout_probability(
           step + 1, **dropout_config)} if joint_goal_dropout else {}),
-        "final_update": {key: float(value) for key, value in final_update.items()}}), flush=True)
+        "final_update": {key: float(value) for key, value in reported_update.items()}}), flush=True)
   final_training_state = _training_state(steps, rng)
   policy.eval()
   policy.actor.set_slot_mix({"trajectory": 1.0} if joint_goal_dropout
@@ -905,7 +909,7 @@ def train_inverse_policy(
     "status": "completed", "horizon": horizon, "num_batches": num_batches,
     "gamma": cfg.gamma, "gae_lambda": cfg.lam, "critic": critic_spec,
     "train_windows": len(train_windows), "heldout_windows": len(heldout_windows),
-    "final_update": {key: float(value) for key, value in final_update.items()},
+    "final_update": {key: float(value) for key, value in reported_update.items()},
     "train_rollout": evaluate(train_windows), "heldout_rollout": evaluate(heldout_windows),
     "world_model_frozen": False, "world_model_frozen_during_actor_update": True,
     "execution": spec["training_execution"], "split": split,

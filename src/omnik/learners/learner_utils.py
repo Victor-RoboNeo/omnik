@@ -42,12 +42,68 @@ def build_optimizers(
   return [adam, torch.optim.Muon(hidden, lr=lr, adjust_lr_fn="match_rms_adamw")]
 
 
+class GradientAverager:
+  """Reuse one all-reduce buffer per device/dtype for a fixed parameter list.
+
+  The parameter order, offsets and buffers are fixed at construction. Each
+  ``average`` writes the current gradients and presence flags into those
+  buffers, reduces them, and copies the means back. A missing local gradient
+  still receives the global mean when another rank has one. A parameter with
+  no gradient on any rank keeps ``grad=None``.
+  """
+
+  def __init__(self, params: Iterable[torch.Tensor]):
+    groups: dict[tuple[torch.device, torch.dtype], list[torch.Tensor]] = {}
+    seen: set[int] = set()
+    for parameter in params:
+      if id(parameter) in seen:
+        continue
+      seen.add(id(parameter))
+      groups.setdefault((parameter.device, parameter.dtype), []).append(parameter)
+    self._groups = []
+    for group in groups.values():
+      offsets, offset = [], 0
+      for parameter in group:
+        offsets.append(offset)
+        offset += parameter.numel()
+      self._groups.append((group, offsets, group[0].new_empty(offset + len(group))))
+
+  def average(self) -> None:
+    size = dist.get_world_size()
+    with torch.no_grad():
+      for group, offsets, buffer in self._groups:
+        present = [parameter.grad is not None for parameter in group]
+        for parameter, exists, offset in zip(group, present, offsets, strict=True):
+          slot = buffer[offset:offset + parameter.numel()]
+          if exists:
+            slot.copy_(parameter.grad.reshape(-1))
+          else:
+            slot.zero_()
+        flags = buffer[-len(group):]
+        flags.copy_(group[0].new_tensor(present))
+        dist.all_reduce(buffer, op=dist.ReduceOp.SUM)
+        buffer.div_(size)
+        # Usually every gradient is present, avoiding an unnecessary device sync.
+        globally_present = present if all(present) else (flags > 0).tolist()
+        for parameter, exists, offset in zip(group, globally_present, offsets, strict=True):
+          if exists:
+            value = buffer[offset:offset + parameter.numel()].view_as(parameter)
+            if parameter.grad is None:
+              parameter.grad = torch.empty_like(parameter)
+            parameter.grad.copy_(value)
+          else:
+            parameter.grad = None
+
+
 def _optimize_step(
   optimizers: Sequence[torch.optim.Optimizer],
   loss: torch.Tensor,
   params: Iterable[torch.Tensor] | None = None,
   max_norm: float | None = None,
   clip_value: float = 0.0,
+  *,
+  sync_gradients: bool = True,
+  gradient_averager: GradientAverager | None = None,
 ) -> torch.Tensor | None:
   """Backward -> distributed gradient mean -> optional clip -> optimizer step."""
   for optimizer in optimizers:
@@ -56,7 +112,12 @@ def _optimize_step(
   # Materialize generators once: synchronization and clipping need the exact
   # same parameters, and critic callers commonly pass ``module.parameters()``.
   parameters = None if params is None else list(params)
-  if dist.is_available() and dist.is_initialized() and dist.get_world_size() > 1:
+  if (
+    sync_gradients
+    and dist.is_available()
+    and dist.is_initialized()
+    and dist.get_world_size() > 1
+  ):
     if parameters is None:
       parameters_to_sync = [
         p for optimizer in optimizers for group in optimizer.param_groups
@@ -64,7 +125,10 @@ def _optimize_step(
       ]
     else:
       parameters_to_sync = parameters
-    _average_gradients(parameters_to_sync)
+    if gradient_averager is None:
+      _average_gradients(parameters_to_sync)
+    else:
+      gradient_averager.average()
   grad_norm = None
   if parameters is not None and max_norm is not None:
     # Don't set error_if_nonfinite=True: it forces a per-step CPU<->GPU sync.
@@ -84,38 +148,7 @@ def _average_gradients(params: Iterable[torch.Tensor]) -> None:
   rank receives its global mean everywhere; globally unused parameters retain
   ``grad=None`` and their optimizer momentum is left untouched.
   """
-  groups: dict[tuple[torch.device, torch.dtype], list[torch.Tensor]] = {}
-  seen: set[int] = set()
-  for parameter in params:
-    if id(parameter) in seen:
-      continue
-    seen.add(id(parameter))
-    groups.setdefault((parameter.device, parameter.dtype), []).append(parameter)
-  size = dist.get_world_size()
-  with torch.no_grad():
-    for group in groups.values():
-      present = [parameter.grad is not None for parameter in group]
-      pieces = [
-        parameter.grad.reshape(-1) if exists else parameter.new_zeros(parameter.numel())
-        for parameter, exists in zip(group, present, strict=True)
-      ]
-      flags = group[0].new_tensor(present)
-      flattened = torch.cat([*pieces, flags])
-      dist.all_reduce(flattened, op=dist.ReduceOp.SUM)
-      flattened.div_(size)
-      # Usually every gradient is present, avoiding an unnecessary device sync.
-      globally_present = present if all(present) else (flattened[-len(group):] > 0).tolist()
-      offset = 0
-      for parameter, exists in zip(group, globally_present, strict=True):
-        count = parameter.numel()
-        if exists:
-          value = flattened[offset:offset + count].view_as(parameter)
-          if parameter.grad is None:
-            parameter.grad = torch.empty_like(parameter)
-          parameter.grad.copy_(value)
-        else:
-          parameter.grad = None
-        offset += count
+  GradientAverager(params).average()
 
 
 def graph_state(

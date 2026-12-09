@@ -111,10 +111,10 @@ fi
 "$python_bin" -m omnik.omni_ik build_goal \
   --robot "$robot_config" --input "$npz_dir" --input-basis robot \
   --output "$build_dir" --fps "$solve_hz" \
-  --candidates "${CANDIDATES:-16}" --top-k "${TOP_K:-1}" \
-  --attempts-per-frame "${ATTEMPTS_PER_FRAME:-64}" \
+  --candidates "${CANDIDATES:-8}" --top-k "${TOP_K:-2}" \
+  --attempts-per-frame "${ATTEMPTS_PER_FRAME:-32}" \
   --passes "${PASSES:-2}" \
-  --retry-rounds "${RETRY_ROUNDS:-3}" --retry-window "${RETRY_WINDOW:-2}" \
+  --retry-rounds "${RETRY_ROUNDS:-1}" --retry-window "${RETRY_WINDOW:-2}" \
   --position-tolerance "$position_tolerance" \
   --orientation-tolerance-deg "$goal_deg" \
   --position-radius "$position_radius" \

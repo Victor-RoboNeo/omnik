@@ -5,11 +5,13 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 import torch
+import torch.distributed as dist
 import torch.nn as nn
 from tensordict import TensorDict
 
 from omnik.learners.learner_utils import (
   CapturedUpdate,
+  GradientAverager,
   _optimize_step,
   build_optimizers,
   graph_state,
@@ -74,6 +76,7 @@ class BpttPolicyLearner:
     if not 1 <= self.action_chunk <= cfg.horizon:
       raise ValueError("action_chunk must be between 1 and the physical-step horizon")
     self.actor_params = list(self.actor.parameters())
+    self._actor_gradient_averager = GradientAverager(self.actor_params)
     self.actor_optimizers = build_optimizers(
       [self.actor], self.cfg.lr, betas=(0.9, self.cfg.beta2), device=device
     )
@@ -137,7 +140,8 @@ class BpttPolicyLearner:
     ret = ret + self._bootstrap(obs, survival, term_prob)
     loss = (-ret + aux_loss).mean()
     grad_norm = _optimize_step(
-      self.actor_optimizers, loss, self.actor_params, 1.0, cfg.grad_clip_value
+      self.actor_optimizers, loss, self.actor_params, 1.0, cfg.grad_clip_value,
+      gradient_averager=self._actor_gradient_averager,
     )
     return {
       "return": ret.mean().detach(),
@@ -182,8 +186,39 @@ class ActorCriticPolicyLearner(BpttPolicyLearner):
   ):
     super().__init__(policy, wm_env, cfg, device)
     self.critic = critic
+    self._critic_params = list(critic.parameters())
+    self._critic_gradient_averager = GradientAverager(self._critic_params)
     self.critic_optimizers = build_optimizers([critic], self.cfg.lr, device=device)
     self._v_max = self.wm_env.max_step_reward / (1 - self.cfg.gamma)
+    self._critic_train = critic
+    self._critic_sync_gradients = True
+    if (
+      torch.device(device).type == "cuda"
+      and dist.is_available()
+      and dist.is_initialized()
+      and dist.get_world_size() > 1
+    ):
+      # The default 25 MiB bucket holds this whole MLP, so backward cannot
+      # overlap an all-reduce. Cap a bucket at the parameters other than the
+      # largest tensor, leaving that tensor in a following bucket.
+      sizes = [parameter.numel() * parameter.element_size() for parameter in self._critic_params]
+      largest = max(sizes) if sizes else 1
+      bucket_cap_mb = max(sum(sizes) - largest, 1) / (1024 * 1024)
+      self._critic_train = torch.nn.parallel.DistributedDataParallel(
+        critic,
+        device_ids=[torch.cuda.current_device()],
+        gradient_as_bucket_view=True,
+        bucket_cap_mb=bucket_cap_mb,
+      )
+      self._critic_sync_gradients = False
+    self._critic_loss_fn = (
+      torch.compile(self._critic_mse, dynamic=False)
+      if torch.device(device).type == "cuda"
+      else self._critic_mse
+    )
+
+  def _critic_mse(self, obs, target):
+    return (target - self._critic_train(obs)).square().mean()
 
   def _bootstrap(
     self, obs: TensorDict, survival: torch.Tensor, term_prob: torch.Tensor
@@ -214,9 +249,11 @@ class ActorCriticPolicyLearner(BpttPolicyLearner):
     losses = []
     for _ in range(5):
       for idx in perm.view(4, -1):
-        loss = (returns[idx] - self.critic(obs[idx])).pow(2).mean()
+        loss = self._critic_loss_fn(obs[idx], returns[idx])
         _optimize_step(
-          self.critic_optimizers, loss, self.critic.parameters(), max_norm=1.0
+          self.critic_optimizers, loss, self._critic_params, max_norm=1.0,
+          sync_gradients=self._critic_sync_gradients,
+          gradient_averager=self._critic_gradient_averager,
         )
         losses.append(loss.detach())
     return {"value_function": torch.stack(losses).mean()}

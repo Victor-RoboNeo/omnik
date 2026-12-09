@@ -161,7 +161,11 @@ class _Hand:
     if self.reference is None:
       self.reference = list(pose)
       self.samples = []
-    self.samples.append(_relative(self.reference, pose))
+    # Keep translation in the yaw-aligned stage frame. Rotating it into the
+    # controller body turns a tilted grip's forward motion into a vertical one.
+    offset = [pose[index] - self.reference[index] for index in range(3)]
+    rotation = _multiply(_inverse(self.reference[3:]), pose[3:])
+    self.samples.append([*offset, *rotation])
     if len(self.samples) > PREVIEW_FRAMES:
       self.samples = self.samples[-PREVIEW_FRAMES:]
 

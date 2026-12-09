@@ -11,6 +11,7 @@ from tensordict import TensorDict
 
 from omnik.learners.learner_utils import (
   CapturedUpdate,
+  GradientAverager,
   _optimize_step,
   build_optimizers,
   graph_state,
@@ -58,6 +59,7 @@ class WorldModelLearner:
     self.device = device
 
     self._all_params = list(dynamics.parameters())
+    self._gradient_averager = GradientAverager(self._all_params)
     self.optimizers = build_optimizers([dynamics], self.cfg.lr, device=self.device)
 
     # Bryson's rule: each named channel group is weighted 1 / nominal_error^2.
@@ -132,7 +134,10 @@ class WorldModelLearner:
       )
 
       # 3. Backprop
-      _optimize_step(self.optimizers, loss_state, self._all_params, max_norm=1.0)
+      _optimize_step(
+        self.optimizers, loss_state, self._all_params, max_norm=1.0,
+        gradient_averager=self._gradient_averager,
+      )
 
       # 4. Logging
       stats.append(torch.cat([loss_state.unsqueeze(0), group_mse]).detach())

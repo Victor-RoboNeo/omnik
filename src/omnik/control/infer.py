@@ -74,7 +74,7 @@ home_parts = [
     "astribot_gripper_right",
     "astribot_head",
 ]
-control = bot.acquire_control(objects=parts, priority=1)
+control = bot.acquire_control(objects=parts, priority=0)
 print(json.dumps({"control": control}), flush=True)
 if not isinstance(control, dict) or control.get("granted") is not True:
     sys.exit("control was not granted for torso and both arms")
@@ -120,7 +120,7 @@ try:
             print(json.dumps({"home": "running", "id": home["id"]}), flush=True)
             state = "done"
             try:
-                lease = bot.acquire_control(objects=home_parts, priority=1)
+                lease = bot.acquire_control(objects=home_parts, priority=0)
                 if not isinstance(lease, dict) or lease.get("granted") is not True:
                     raise RuntimeError("control was not granted for whole-body home")
                 result = bot.move_to_home()
@@ -496,30 +496,28 @@ def _world_frames(robot: RobotModel, delta: dict) -> np.ndarray:
   ])
 
 
-# Pico grip delta is +X right, +Y up, +Z backward. This maps it into the tool
-# frame so those motions become world forward, left, and up before the tool pose is applied.
-_CONTROLLER_TO_TOOL = np.array([
+# Grip translation is in the yaw-aligned stage frame: +X right, +Y up, +Z back.
+# Robot world is +X forward, +Y left, +Z up. Add that vector in world, not in
+# the current tool frame, so a pitched arm cannot turn forward motion into lift.
+_STAGE_TO_WORLD = np.array([
+  [0.0, 0.0, -1.0],
   [-1.0, 0.0, 0.0],
-  [0.0, 0.0, 1.0],
   [0.0, 1.0, 0.0],
 ])
 _CONTROLLER_TO_TOOL_QUAT = np.array([0.0, 0.0, 0.7071067811865476, 0.7071067811865476])
 
 
 def _apply_tool_delta(anchor: np.ndarray, local: np.ndarray) -> np.ndarray:
-  """Map the controller delta, then right-multiply it onto one end-effector pose."""
+  """Move the gripped end effector by the stage-frame controller delta."""
   local = np.asarray(local, dtype=float).copy()
+  anchor_rotation = rotation(anchor[3:])
+  target = np.array(anchor, dtype=float)
   if np.isfinite(local[:3]).all():
-    local[:3] = _CONTROLLER_TO_TOOL @ local[:3]
+    target[:3] = anchor[:3] + _STAGE_TO_WORLD @ local[:3]
   if np.isfinite(local[3:]).all():
     change = rotation(_CONTROLLER_TO_TOOL_QUAT)
     # Conjugate so a still grip, whose relative rotation is identity, stays identity.
     local[3:] = wxyz(change * rotation(local[3:]) * change.inv())
-  anchor_rotation = rotation(anchor[3:])
-  target = np.array(anchor, dtype=float)
-  if np.isfinite(local[:3]).all():
-    target[:3] = anchor[:3] + anchor_rotation.apply(local[:3])
-  if np.isfinite(local[3:]).all():
     target[3:] = wxyz(anchor_rotation * rotation(local[3:]))
   return target
 
@@ -573,9 +571,15 @@ def _world_target(robot: RobotModel, names: list[str], poses: np.ndarray) -> np.
 class _ActivePolicy:
   """Predict only config-active goals from the complete measured robot state."""
 
-  def __init__(self, robot: RobotModel, checkpoint: Path, device: str):
+  def __init__(self, robot: RobotModel, checkpoint: Path, device: str, neutral_joints: dict):
     self.robot = robot
     self.joints = list(robot.active_names)
+    if not isinstance(neutral_joints, dict):
+      raise ValueError("neutral_joints must be an object")
+    unknown = [name for name in neutral_joints if name not in robot.scalar]
+    if unknown:
+      raise ValueError(f"neutral_joints references unknown joints: {unknown}")
+    self._default_joints = {name: float(value) for name, value in neutral_joints.items()}
     policy, _saved = load_inverse_policy(checkpoint, device=device)
     spec = policy.spec
     nv = int(spec["nv"])
@@ -619,12 +623,24 @@ class _ActivePolicy:
     self._grip_pose = {}
 
   def _state(self, qpos: np.ndarray, qvel: np.ndarray) -> np.ndarray:
-    chart = self.robot.difference(self.robot.neutral, np.asarray(qpos, dtype=float))
+    """Active joints use the measurement. Other joints use their default, or 0."""
+    measured = np.asarray(qpos, dtype=float)
     speed = np.asarray(qvel, dtype=float)
-    if (speed.shape != (self.robot.model.nv,)
-        or not np.isfinite(chart).all() or not np.isfinite(speed).all()):
+    if measured.shape != (self.robot.model.nq,) or speed.shape != (self.robot.model.nv,):
       raise ValueError("measured full robot state is not finite or has the wrong width")
-    return np.concatenate([chart, speed])
+    pose = np.array(self.robot.neutral, dtype=float)
+    active = set(self.joints)
+    for name, (_joint, qadr, _dadr) in self.robot.scalar.items():
+      if name in active:
+        continue
+      pose[qadr] = self._default_joints[name] if name in self._default_joints else 0.0
+    pose[self.robot.active_qpos] = measured[self.robot.active_qpos]
+    chart = self.robot.difference(self.robot.neutral, pose)
+    velocity = np.zeros(self.robot.model.nv, dtype=float)
+    velocity[self.robot.active_dofs] = speed[self.robot.active_dofs]
+    if not np.isfinite(chart).all() or not np.isfinite(velocity).all():
+      raise ValueError("measured full robot state is not finite or has the wrong width")
+    return np.concatenate([chart, velocity])
 
   @torch.no_grad()
   def step(self, delta: dict, qpos: np.ndarray, qvel: np.ndarray) -> dict[str, float]:
@@ -757,7 +773,7 @@ def main(argv: list[str] | None = None) -> int:
   robot = _robot(config_path, robot_config)
   torch.set_num_threads(int(payload.get("torch_threads", 1)))
   device = _runtime_device(payload.get("device"))
-  controller = _ActivePolicy(robot, policy, device)
+  controller = _ActivePolicy(robot, policy, device, robot_config.get("neutral_joints") or {})
   print(f"python: {sys.executable}", flush=True)
   print(f"policy: {policy}", flush=True)
   print(f"active joints: {len(controller.joints)}", flush=True)
