@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Usage: bash script/process_data.sh DATASET_DIR [ROBOT_JSON]
 # DATASET_DIR contains *.h5, or contains a data_h5/ folder.
-# Optional environment settings: PYTHON, THRESHOLD_CM, ROTATION_DEG,
-# ATTEMPTS_PER_FRAME, CANDIDATES, NODES, POSITION_TOLERANCE.
-# ROTATION_DEG is the H5 jump limit, the trans smoothing limit, and build2's orientation tolerance.
+# Optional environment settings: PYTHON, THRESHOLD_CM, CHECK_ROTATION_DEG,
+# SPLIT_CM, SPLIT_DEG, ATTEMPTS_PER_FRAME, CANDIDATES, NODES.
+# Trans splits each relative step for the 60 Hz stage. build2 solves at
+# 30 Hz, so its acceptance tolerance is that split limit doubled, plus 1 degree.
 set -euo pipefail
 
 if [[ $# -lt 1 || $# -gt 2 ]]; then
@@ -20,8 +21,19 @@ check_dir="$dataset_dir/check"
 joints_dir="$dataset_dir/joints"
 npz_dir="$check_dir/npz"
 build_dir="$check_dir/build2"
-# One angle for the H5 check, trans smoothing, and build2 acceptance.
-rotation_deg="${ROTATION_DEG:-8}"
+# Check only reports raw H5 jumps. It does not edit them.
+check_rotation_deg="${CHECK_ROTATION_DEG:-6}"
+# 60 Hz pieces are one trans step. 30 Hz stacks two of them, so the solver
+# tolerance is double the split, with one extra degree of orientation.
+split_hz=60
+solve_hz=30
+split_cm="${SPLIT_CM:-2}"
+split_deg="${SPLIT_DEG:-3}"
+tolerance_scale="$(awk -v split_hz="$split_hz" -v solve_hz="$solve_hz" 'BEGIN { printf "%.6f", split_hz / solve_hz }')"
+position_tolerance="$(awk -v cm="$split_cm" -v scale="$tolerance_scale" 'BEGIN { printf "%.6f", scale * cm / 100 }')"
+orientation_deg="$(awk -v deg="$split_deg" -v scale="$tolerance_scale" 'BEGIN { printf "%.6f", scale * deg + 1 }')"
+position_cm="$(awk -v metres="$position_tolerance" 'BEGIN { printf "%.6g", metres * 100 }')"
+orientation_label="$(awk -v deg="$orientation_deg" 'BEGIN { printf "%.6g", deg }')"
 cd -- "$project_dir"
 export PYTHONDONTWRITEBYTECODE=1
 export OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-1}"
@@ -54,7 +66,7 @@ check_status=0
 "$python_bin" -m omnik.omni_ik check-data \
   --input "$work_dir/raw" --output "$check_dir/check_report.json" \
   --threshold-cm "${THRESHOLD_CM:-10}" --max-dt-ms 33.333333333333336 \
-  --rotation-deg "$rotation_deg" > "$check_dir/check_summary.json" || check_status=$?
+  --rotation-deg "$check_rotation_deg" > "$check_dir/check_summary.json" || check_status=$?
 if [[ $check_status -gt 1 || ! -f "$check_dir/check_report.json" ]]; then
   exit "${check_status:-1}"
 fi
@@ -69,11 +81,11 @@ report['input_dir'] = sys.argv[2]
 path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n')
 PY
 
-echo "[2/3] Convert H5 to trajectory NPZ"
+echo "[2/3] Convert H5 to trajectory NPZ: ${split_hz} Hz split, ${split_cm} cm / ${split_deg} degrees"
 trans_status=0
 "$python_bin" -m omnik.ik_gen trans \
-  --input "$work_dir/raw" --keys left_pose_abs right_pose_abs \
-  --threshold-cm "${THRESHOLD_CM:-3}" --rotation-deg "$rotation_deg" \
+  --input "$work_dir/raw" --keys left_pose right_pose \
+  --threshold-cm "$split_cm" --rotation-deg "$split_deg" \
   --output "$npz_dir" > "$check_dir/trans_summary.json" || trans_status=$?
 if [[ -f "$npz_dir/trans_report.json" ]]; then
   mv -- "$npz_dir/trans_report.json" "$check_dir/trans_report.json"
@@ -84,7 +96,7 @@ if [[ ${#converted[@]} -eq 0 || $trans_status -ne 0 && $trans_status -ne 2 ]]; t
   exit 2
 fi
 
-echo "[3/3] Build2: 30 Hz, 3 cm / ${rotation_deg} degrees"
+echo "[3/3] Build2: ${solve_hz} Hz, ${position_cm} cm / ${orientation_label} degrees"
 build_status=0
 # ik_gen trans already applies the Pico-to-tool basis transform.
 # Use robot here to avoid applying that transform a second time.
@@ -92,12 +104,12 @@ build_status=0
 # successful joint NPZ directly into DATASET_DIR/joints after completion.
 "$python_bin" -m omnik.omni_ik build2 \
   --robot "$robot_config" --input "$npz_dir" --input-basis robot \
-  --output "$build_dir" --fps 30 \
+  --output "$build_dir" --fps "$solve_hz" \
   --attempts-per-frame "${ATTEMPTS_PER_FRAME:-4}" \
   --candidates "${CANDIDATES:-4}" --top-k 2 --beam-width 32 \
-  --position-tolerance "${POSITION_TOLERANCE:-0.05}" \
-  --orientation-tolerance-deg "$rotation_deg" \
-  --orientation-radius-deg "$(awk -v limit="$rotation_deg" 'BEGIN { r = 1.5; if (r > limit + 0) r = limit + 0; printf "%.6f", r }')" \
+  --position-tolerance "$position_tolerance" \
+  --orientation-tolerance-deg "$orientation_deg" \
+  --orientation-radius-deg "$(awk -v limit="$orientation_deg" 'BEGIN { r = 1.5; if (r > limit + 0) r = limit + 0; printf "%.6f", r }')" \
   --nodes "${NODES:-16}" --seed 0 > "$check_dir/build2_run.json" || build_status=$?
 "$python_bin" - "$build_dir/summary.json" "$joints_dir" "$check_dir/build2_run.json" <<'PY'
 import json
