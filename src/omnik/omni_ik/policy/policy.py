@@ -561,6 +561,7 @@ def train_inverse_policy(
     "action_chunk": int(action_chunk),
     "action_chunk_execution": "predict_K_goals_then_execute_one_per_physical_control_step",
     "replay_ratio": replay_ratio, "step_unit": "physical_control_step",
+    "network_precision": "cuda_bf16_autocast_fp32_parameters_and_outputs",
     "sampling_mode": "return", "return_sampler": asdict(collector.sampler.cfg),
     "collection_slot_mix": {"motion": .5, "trajectory": .5},
     "motion_branch_privileged_training_only": True,
@@ -603,6 +604,13 @@ def train_inverse_policy(
     if previous_spec != current_spec:
       raise ValueError("Resume checkpoint model configuration differs")
     resume_config = dict(training_config)
+    # Precision and replay scheduling can change while restoring model/optimizer
+    # state. Keep all architecture, batch, dataset layout and execution checks.
+    resume_config["replay_ratio"] = checkpoint["training_config"]["replay_ratio"]
+    if "network_precision" in checkpoint["training_config"]:
+      resume_config["network_precision"] = checkpoint["training_config"]["network_precision"]
+    else:
+      resume_config.pop("network_precision")
     if task_rewards:
       # Reward changes are intentional during fine-tuning.
       resume_config["task_rewards"] = checkpoint["training_config"]["task_rewards"]
@@ -804,6 +812,7 @@ def train_inverse_policy(
       "num_envs_per_rank": num_envs, "global_num_envs": num_envs * world_size,
       "wm_batch_size_per_rank": wm_batch_size, "wm_num_batches": wm_num_batches,
       "learner_events_per_control_step": should_train._ratio, "compilation": compilation,
+      "network_precision": training_config["network_precision"],
       "step_unit": "physical_control_step", "start_step": start_step,
       "learner_updates": learner_updates, "target_steps": steps, "device": str(device)}), flush=True)
     if joint_goal_dropout:

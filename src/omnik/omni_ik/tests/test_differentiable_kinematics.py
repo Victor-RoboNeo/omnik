@@ -193,3 +193,47 @@ def test_compiled_body_state_preserves_values_and_state_gradients(tmp_path, devi
     torch.testing.assert_close(
       compiled_input.grad, eager_input.grad, rtol=5e-5, atol=5e-6,
     )
+
+
+def test_depth_batches_preserve_sibling_body_order_and_twists(tmp_path):
+  source = tmp_path / "branches.xml"
+  source.write_text('''<mujoco><compiler angle="radian"/>
+    <worldbody><body name="base" pos=".2 -.1 .8">
+      <freejoint name="root"/><geom type="sphere" size=".1" mass="1"/>
+      <body name="left" pos=".3 .1 .2">
+        <joint name="left_joint" type="hinge" axis="1 2 3" pos=".02 -.03 .04" range="-2 2"/>
+        <geom type="sphere" size=".1" mass="1"/>
+        <body name="tip" pos=".1 .2 .3"><site name="tcp"/></body>
+      </body>
+      <body name="fixed" pos=".2 .3 .1"><geom type="sphere" size=".1"/></body>
+      <body name="right" pos="-.3 -.1 .2">
+        <joint name="right_joint" type="slide" axis="2 -1 1" range="-.5 .5"/>
+        <geom type="sphere" size=".1" mass="1"/>
+      </body>
+    </body></worldbody></mujoco>''')
+  robot = RobotModel({"model_path": str(source),
+    "end_effectors": {"hand": {"site": "tcp"}}, "collision_check": False})
+  fk = DifferentiableKinematics(kinematics_spec(robot)).double()
+  rng = np.random.default_rng(103)
+  samples = rng.uniform(-.2, .2, size=(4, 2 * robot.model.nv))
+  state = torch.tensor(samples, requires_grad=True)
+  outputs = fk.body_state(state)
+  for row, sample in enumerate(samples):
+    chart, velocity = np.split(sample, 2)
+    qpos = robot.neutral.copy()
+    mujoco.mj_integratePos(robot.model, qpos, chart, 1)
+    expected_position, expected_quat = _pose(robot, qpos, fk.body_order)
+    np.testing.assert_allclose(outputs[1][row].detach(), expected_position, atol=3e-7)
+    np.testing.assert_allclose(rotation(outputs[2][row].detach().numpy()).as_matrix(),
+                               rotation(expected_quat).as_matrix(), atol=3e-7)
+    epsilon = 1e-6
+    minus, plus = qpos.copy(), qpos.copy()
+    mujoco.mj_integratePos(robot.model, minus, velocity, -epsilon)
+    mujoco.mj_integratePos(robot.model, plus, velocity, epsilon)
+    p0, q0 = _pose(robot, minus, fk.body_order)
+    p1, q1 = _pose(robot, plus, fk.body_order)
+    np.testing.assert_allclose(outputs[3][row].detach(), (p1-p0)/(2*epsilon), atol=5e-7)
+    angular = (rotation(q1)*rotation(q0).inv()).as_rotvec()/(2*epsilon)
+    np.testing.assert_allclose(outputs[4][row].detach(), angular, atol=5e-7)
+  sum(value.square().sum() for value in outputs).backward()
+  assert torch.isfinite(state.grad).all()

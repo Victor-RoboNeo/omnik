@@ -22,6 +22,20 @@ class _CudaGraphNormalization(EmpiricalNormalization):
     self._std = std_buf
 
 
+
+class _MixedPrecisionMLP(nn.Sequential):
+  """BF16 CUDA matrix multiplies with FP32 parameters and public outputs.
+
+  Normalizers, kinematics, state integration and loss accumulation stay FP32.
+  Keeping Sequential's parameter names preserves existing checkpoints.
+  """
+
+  def forward(self, x: torch.Tensor) -> torch.Tensor:
+    with torch.autocast("cuda", dtype=torch.bfloat16, enabled=x.is_cuda):
+      output = super().forward(x)
+    return output.float() if x.is_cuda else output
+
+
 def build_mlp(
   input_dim: int,
   hidden_dims: tuple[int, ...],
@@ -34,7 +48,7 @@ def build_mlp(
     layers += [nn.Linear(curr, h), nn.LayerNorm(h), nn.GELU()]
     curr = h
   layers.append(nn.Linear(curr, output_dim))
-  return nn.Sequential(*layers)
+  return _MixedPrecisionMLP(*layers)
 
 
 class Dynamics(nn.Module):

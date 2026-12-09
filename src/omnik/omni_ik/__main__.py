@@ -29,10 +29,12 @@ def _report(value):
 def _parser():
   parser = argparse.ArgumentParser(description=__doc__)
   commands = parser.add_subparsers(dest="command", required=True)
+  from omnik.omni_ik.data.gd.cli import add_parser as add_gd_parser
   from omnik.omni_ik.data.goal_cli import add_parser as add_goal_parser
   from omnik.omni_ik.data.mjlab_gpu_cli import add_parser as add_mjlab_gpu_parser
   from omnik.omni_ik.data.roto_cli import add_parser as add_roto_parser
 
+  add_gd_parser(commands)
   add_roto_parser(commands)
   add_goal_parser(commands)
   add_mjlab_gpu_parser(commands)
@@ -541,6 +543,10 @@ def main(argv=None):
       return 0
     if args.command == "build2":
       return _run_build2(args)
+    if args.command in {"build_gd", "build-gd"}:
+      from omnik.omni_ik.data.gd.cli import run as run_gd
+
+      return run_gd(args)
     if args.command in {"build_mjlab_gpu", "build-mjlab-gpu"}:
       from omnik.omni_ik.data.mjlab_gpu_cli import run as run_mjlab_gpu
 
