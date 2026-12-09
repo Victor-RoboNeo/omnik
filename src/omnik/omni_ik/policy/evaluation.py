@@ -137,6 +137,7 @@ def evaluate_direct_policy(
   nv = kinematics.nv
   length = int(policy.spec["trajectory_length"])
   history_length = int(policy.spec["history_length"])
+  action_chunk = int(policy.spec.get("action_chunk", 1))
   if (trajectory_windows is None) != (trajectory_masks is None):
     raise ValueError("Provide both preview windows and preview masks")
   if trajectory_windows is None:
@@ -175,7 +176,12 @@ def evaluate_direct_policy(
           [episode[2][min(frame, len(episode[2]) - 1)] for episode in selected],
           device=device,
         )
-        action = policy(history, trajectory=previews[row], trajectory_mask=masks[row])
+        if action_chunk == 1:
+          action = policy(history, trajectory=previews[row], trajectory_mask=masks[row])
+        else:
+          if frame % action_chunk == 0:
+            planned = policy(history, trajectory=previews[row], trajectory_mask=masks[row])
+          action = planned[:, frame % action_chunk]
         following = executor(current, action.float())
         following = torch.where(active[:, None], following, current)
         all_finite &= torch.isfinite(following).all()
@@ -254,6 +260,7 @@ def evaluate_direct_policy(
   constrained_paths = [path for path in per_path if path["constrained_steps"]]
   result = {
     "execution": "canonical_ideal_joint_position_goal",
+    "action_chunk": action_chunk,
     "conditioning": "eef_only_with_generated_robot_history",
     "reference_joint_inputs": False,
     "position_tolerance_m": float(position_tolerance),

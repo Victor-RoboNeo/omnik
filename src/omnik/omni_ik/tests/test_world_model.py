@@ -120,6 +120,26 @@ class TransitionContractTests(_DatasetFixture):
     self.assertEqual(data["kinematic_action"].shape[1], data["nv"])
     np.testing.assert_array_equal(data["kinematic_action"], data["next_state"][:, :2])
 
+  def test_compact_joint_goals_match_only_configured_active_coordinates(self):
+    _, values = self.write_dataset(kinematic=True)
+    path, _ = self.write_dataset(
+      kinematic=True,
+      metadata={"action_dim": 1, "action_dof_indices": [1]},
+      kinematic_action=values["kinematic_action"][:, [1]],
+    )
+    data = load_transition_dataset(path)
+    self.assertEqual(data["state"].shape[1], 4)
+    self.assertEqual(data["kinematic_action"].shape[1], 1)
+    np.testing.assert_array_equal(data["kinematic_action"],
+                                  data["next_state"][:, [1]])
+    path, _ = self.write_dataset(
+      kinematic=True,
+      metadata={"action_dim": 1, "action_dof_indices": [2]},
+      kinematic_action=values["kinematic_action"][:, [1]],
+    )
+    with self.assertRaisesRegex(ValueError, "DOF indices"):
+      load_transition_dataset(path)
+
   def test_old_or_unspecified_velocity_action_semantics_are_rejected(self):
     for field, value in [
       ("format", "omniik-transitions-v2"),
@@ -303,6 +323,26 @@ class RealDynamicsTests(_DatasetFixture):
     self.assertEqual(checkpoint["model_spec"]["kind"], "learned_dynamics")
     self.assertAlmostEqual(checkpoint["model_spec"]["substep_coeff"], 0.55)
     self.assertAlmostEqual(model.omniik_spec["substep_coeff"], 0.55)
+
+  def test_active_action_model_holds_inactive_position_and_zeroes_velocity(self):
+    torch = self.torch
+    spec = dict(
+      nv=3, dt=1 / 30, token_dim=0, action_dim=1,
+      action_dof_indices=[1], kind="kinematic_prior",
+      action_input_kind=KINEMATIC_ACTION_KIND, hidden_dims=(8,),
+    )
+    model = build_world_model(spec)
+    state = torch.randn(4, 6)
+    action = torch.randn(4, 1, requires_grad=True)
+    _, predicted = model(state, action, state[:, :0], state[:, :0])
+    torch.testing.assert_close(predicted[:, [0, 2]], state[:, [0, 2]])
+    torch.testing.assert_close(predicted[:, [3, 5]], torch.zeros(4, 2))
+    predicted[:, [1, 4]].square().sum().backward()
+    self.assertTrue(torch.isfinite(action.grad).all())
+    self.assertGreater(float(action.grad.abs().sum()), 0)
+    self.assertEqual(model.mlp[0].in_features, 7)
+    with self.assertRaisesRegex(ValueError, "action_dim"):
+      build_world_model(dict(spec, action_dim=2))
 
   def test_planned_joint_goal_is_differentiable_and_not_observed_action(self):
     spec = dict(

@@ -31,6 +31,7 @@ class _Robot:
       </body>
     </body></worldbody></mujoco>""")
   neutral = np.zeros(2)
+  active_dofs = np.arange(2)
   eef_names = ["left", "right"]
   eefs = [
     ("site", model.site("left_tcp").id, None, None),
@@ -115,6 +116,23 @@ class DataTests(unittest.TestCase):
     self.assertEqual(info["action_input_kind"], KINEMATIC_ACTION_KIND)
     self.assertEqual(info["action_layout"], ACTION_GOAL_LAYOUT)
     self.assertEqual(info["kinematic_action_semantics"], KINEMATIC_ACTION_SEMANTICS)
+
+  def test_configured_active_dofs_control_goal_width_and_order(self):
+    robot, paths = _fixture()
+    robot.active_dofs = np.array([1])
+    result = make_transitions(robot, paths)
+    self.assertEqual(result["state"].shape, (8, 4))
+    self.assertEqual(result["kinematic_action"].shape, (8, 1))
+    np.testing.assert_array_equal(result["kinematic_action"],
+                                  result["next_state"][:, [1]])
+    self.assertEqual(metadata(result)["action_dof_indices"], [1])
+    self.assertEqual(metadata(result)["action_joint_names"], ["hinge"])
+    robot.active_dofs = np.array([1, 0])
+    reordered = make_transitions(robot, paths)
+    np.testing.assert_array_equal(reordered["kinematic_action"],
+                                  reordered["next_state"][:, [1, 0]])
+    with self.assertRaisesRegex(ValueError, "action_"):
+      merge_transitions([result, reordered])
 
   def test_same_joint_goal_from_different_start_has_different_displacement(self):
     robot, paths = _fixture()

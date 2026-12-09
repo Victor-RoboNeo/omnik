@@ -32,6 +32,7 @@ from omnik.omni_ik.data.data import (
   KINEMATIC_ACTION_KIND,
   KINEMATIC_ACTION_SEMANTICS,
   TRANSITION_FORMAT,
+  action_dof_indices,
   load_dataset,
 )
 from omnik.omni_ik.world_model.tokens import _restore_training_state, _training_state
@@ -136,6 +137,7 @@ class VelocityDeltaRepresentation(nn.Module):
   MuJoCo scalar/ball/free DOFs instead of the original fixed root/joint layout.
   Quaternion velocities are transported into the next local frame, as in
   GenCoord. Aux remains empty because root pose is retained in the chart.
+  Uncommanded coordinates keep their measured position and have zero velocity.
   """
 
   LOSS_WEIGHT_CONFIG = {
@@ -143,7 +145,8 @@ class VelocityDeltaRepresentation(nn.Module):
     "joint_vel": "nominal_error_joint_vel",
   }
 
-  def __init__(self, nv, dt, substep_coeff=1.0, rotation_blocks=()):
+  def __init__(self, nv, dt, substep_coeff=1.0, rotation_blocks=(),
+               controlled_dofs=None):
     super().__init__()
     self.nv = int(nv)
     self.dt = float(dt)
@@ -163,6 +166,16 @@ class VelocityDeltaRepresentation(nn.Module):
       ):
         raise ValueError("rotation_blocks must be ordered nonoverlapping 3-DOF blocks")
       previous_end = start + 3
+    self.controlled_dofs = action_dof_indices(
+      {} if controlled_dofs is None else {"action_dof_indices": controlled_dofs}, self.nv)
+    active = set(self.controlled_dofs)
+    groups, start = [], 0
+    for end in range(1, self.nv + 1):
+      if end == self.nv or (end in active) != (start in active):
+        groups.append((start, end, start in active))
+        start = end
+    self.coordinate_groups = tuple(groups)
+    self.has_inactive_dofs = len(active) != self.nv
 
   def represent(self, full_state):
     return full_state
@@ -173,7 +186,8 @@ class VelocityDeltaRepresentation(nn.Module):
   def loss_blocks(self, rep_state, aux_state):
     del aux_state
     position, velocity = rep_state.split(self.nv, dim=-1)
-    return {"joint_pos": position, "joint_vel": velocity}
+    return {"joint_pos": position[..., self.controlled_dofs],
+            "joint_vel": velocity[..., self.controlled_dofs]}
 
   @property
   def rep_state_dim(self):
@@ -207,9 +221,19 @@ class VelocityDeltaRepresentation(nn.Module):
       cursor = start + 3
     positions.append(position[..., cursor:] + step[..., cursor:])
     velocities.append(next_velocity[..., cursor:])
-    return aux_state, torch.cat(
-      [torch.cat(positions, -1), torch.cat(velocities, -1)], dim=-1
-    )
+    next_position, next_velocity = torch.cat(positions, -1), torch.cat(velocities, -1)
+    if self.has_inactive_dofs:
+      # Keep uncommanded measured coordinates fixed. Static slice groups avoid
+      # constructing/copying a CPU mask inside every imagined control step.
+      next_position = torch.cat([
+        next_position[..., start:end] if active else position[..., start:end]
+        for start, end, active in self.coordinate_groups
+      ], -1)
+      next_velocity = torch.cat([
+        next_velocity[..., start:end] if active else torch.zeros_like(velocity[..., start:end])
+        for start, end, active in self.coordinate_groups
+      ], -1)
+    return aux_state, torch.cat([next_position, next_velocity], dim=-1)
 
 
 def _metadata(array):
@@ -255,7 +279,7 @@ def load_transition_dataset(path, *, robot_config=None):
   clip_id/transition_index ``[N]``, and scalar metadata_json. clip_id groups
   *all* IK candidates from the same source target trajectory together.
   Optional action ``[N,A]`` must be a logged applied command, with provenance.
-  Optional kinematic_action ``[N,nv]`` is instead the next joint-position goal
+  Optional kinematic_action ``[N,A]`` is instead the active next joint-position goal
   in the neutral tangent chart, without dt scaling. Its metadata and agreement
   with the next reference position are checked before use; old velocity-action
   transitions must be rebuilt rather than reinterpreted. New training uses an
@@ -333,9 +357,10 @@ def load_transition_dataset(path, *, robot_config=None):
   kind = "kinematic_prior"
   action_input_kind = "constant_zero_placeholder"
   if "kinematic_action" in data:
-    if data["kinematic_action"].shape != (n, nv):
+    indices = action_dof_indices(metadata, nv)
+    if data["kinematic_action"].shape != (n, len(indices)):
       raise ValueError(
-        "kinematic_action must have shape [N,nv] (next joint-position goal)"
+        "kinematic_action must have shape [N,action_dim] (active next joint-position goal)"
       )
     expected = {
       "format": TRANSITION_FORMAT,
@@ -351,10 +376,10 @@ def load_transition_dataset(path, *, robot_config=None):
         "and the current transition format; rebuild old velocity-action transitions"
       )
     if not np.allclose(
-      data["kinematic_action"], data["next_state"][:, :nv], rtol=1e-5, atol=1e-7
+      data["kinematic_action"], data["next_state"][:, indices], rtol=1e-5, atol=1e-7
     ):
       raise ValueError(
-        "kinematic_action must equal the next reference joint position in the "
+        "kinematic_action must equal the active next reference joint position in the "
         "neutral chart, without dt scaling"
       )
     action_input_kind = KINEMATIC_ACTION_KIND
@@ -469,11 +494,15 @@ def build_world_model(model_spec, *, device="cpu"):
     raise ValueError(
       "Observed commands and kinematic-prior commands cannot be interchanged"
     )
-  if spec["action_input_kind"] in (
-    "planned_generalized_velocity", KINEMATIC_ACTION_KIND
-  ) and action_dim != nv:
-    raise ValueError("Planned joint goals/velocities must have nv channels")
+  if spec["action_input_kind"] == "planned_generalized_velocity" and action_dim != nv:
+    raise ValueError("Planned joint velocities must have nv channels")
+  controlled_dofs = None
   if spec["action_input_kind"] == KINEMATIC_ACTION_KIND:
+    controlled_dofs = action_dof_indices(spec, nv)
+    if action_dim != len(controlled_dofs):
+      raise ValueError("Joint-goal action_dim must match the configured active DOFs")
+    if "action_dof_indices" in spec:
+      spec["action_dof_indices"] = controlled_dofs
     spec.setdefault("action_layout", ACTION_GOAL_LAYOUT)
     spec.setdefault("action_reference", ACTION_GOAL_REFERENCE)
     spec.setdefault("action_semantics", KINEMATIC_ACTION_SEMANTICS)
@@ -507,7 +536,7 @@ def build_world_model(model_spec, *, device="cpu"):
   ):
     raise ValueError("action_scale/action_offset must match the applied action width")
   model = dynamics_cls(
-    VelocityDeltaRepresentation(nv, dt, coefficient, rotation_blocks),
+    VelocityDeltaRepresentation(nv, dt, coefficient, rotation_blocks, controlled_dofs),
     action_dim,
     token_dim,
     torch.from_numpy(scale),
@@ -746,6 +775,8 @@ def train_world_model(
       action_layout=ACTION_GOAL_LAYOUT,
       action_reference=ACTION_GOAL_REFERENCE,
       action_scale_source="training_joint_goal_mean_std",
+      action_dof_indices=action_dof_indices(metadata, data["nv"]),
+      action_joint_names=metadata.get("action_joint_names"),
     )
   model = build_world_model(spec, device=device)
   learner = WorldModelLearner(model, model.representation, cfg, device=device)
@@ -903,6 +934,9 @@ def train_world_model(
     optimizer_updates=int(steps) * num_batches,
     prediction=spec["prediction"],
     prediction_dim=spec["prediction_dim"],
+    action_dim=spec["action_dim"],
+    action_dof_indices=spec.get("action_dof_indices"),
+    state_dim=spec["state_dim"],
     action_input_kind=spec["action_input_kind"],
     action_semantics=spec["action_semantics"],
     substep_coeff=spec["substep_coeff"],

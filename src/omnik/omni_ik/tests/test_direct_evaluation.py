@@ -98,6 +98,28 @@ def test_one_bad_frame_fails_complete_path_and_changes_checkpoint_ranking(slides
   assert failed["per_path"][0]["successful_steps"] == 3
 
 
+@pytest.mark.parametrize("future_bias,success_rate", [(0., 1.), (.03, .5)])
+def test_chunk_evaluation_executes_future_heads_before_replanning(slides, future_bias, success_rate):
+  data, fk, executor = slides
+
+  class ChunkPolicy(_GoalPolicy):
+    def __init__(self):
+      super().__init__()
+      self.spec["action_chunk"] = 2
+
+    def forward(self, history, *, trajectory, trajectory_mask):
+      self.histories.append(history.clone())
+      chunk = trajectory[..., :1].clone() + .1
+      chunk[:, 1] += future_bias
+      return chunk
+
+  policy = ChunkPolicy()
+  result = evaluate_direct_policy(policy, fk, executor, data, np.arange(4))
+  assert len(policy.histories) == 2
+  assert result["action_chunk"] == 2
+  assert result["step_success_rate"] == success_rate
+
+
 def test_validation_does_not_join_a_gap_and_ignores_unconstrained_orientation(slides):
   data, fk, executor = slides
   target = data["eef_target"].reshape(4, 2, 11)

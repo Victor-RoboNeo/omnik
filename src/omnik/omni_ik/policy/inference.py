@@ -26,6 +26,7 @@ from omnik.ik_gen.kinematics import rotation, wxyz
 from omnik.ik_gen.trajectory import _constraints, _names, _time, load_trajectory
 
 from omnik.omni_ik.env.execution import JointGoalExecutor, rotation_blocks_from_kinematics
+from omnik.omni_ik.data.data import action_dof_indices
 from omnik.omni_ik.data.io import json_array
 from omnik.omni_ik.data.trajectory import encode_eef_targets, trajectory_window
 
@@ -135,6 +136,15 @@ class TrajectoryJointController:
       raise ValueError("Policy joint-goal chart width differs from robot nv")
     if list(self.spec["eef_names"]) != list(robot.eef_names):
       raise ValueError("Policy EEF order differs from the configured robot")
+    self.action_dof_indices = action_dof_indices(self.spec, self.nv)
+    self.action_dim = len(self.action_dof_indices)
+    self.action_chunk = self.spec.get("action_chunk", 1)
+    if (isinstance(self.action_chunk, bool)
+        or not isinstance(self.action_chunk, (int, np.integer)) or self.action_chunk < 1):
+      raise ValueError("Policy action_chunk must be a positive integer")
+    self.action_chunk = int(self.action_chunk)
+    if self.action_dof_indices != robot.active_dofs.tolist():
+      raise ValueError("Policy output DOFs differ from robot-config active DOFs")
     self.dt = float(self.spec["dt"])
     self.window_length = int(self.spec["trajectory_length"])
     self.history_length = int(self.spec["history_length"])
@@ -148,18 +158,19 @@ class TrajectoryJointController:
     self.action_scale = np.asarray(self.spec["action_scale"], dtype=float)
     self.action_offset = np.asarray(self.spec["action_offset"], dtype=float)
     if (
-      self.action_scale.shape != (self.nv,)
-      or self.action_offset.shape != (self.nv,)
+      self.action_scale.shape != (self.action_dim,)
+      or self.action_offset.shape != (self.action_dim,)
       or not np.isfinite(self.action_scale).all()
       or not np.isfinite(self.action_offset).all()
     ):
-      raise ValueError("Policy action scale/offset must be finite nv-vectors")
+      raise ValueError("Policy action scale/offset must be finite active-action vectors")
     self.executor = JointGoalExecutor(
       self.nv, self.dt, self.action_scale, self.action_offset,
       rotation_blocks_from_kinematics({
         "jnt_type": robot.model.jnt_type,
         "jnt_dofadr": robot.model.jnt_dofadr,
       }),
+      self.action_dof_indices,
     ).to(self.device)
     self.reset()
 
@@ -196,7 +207,7 @@ class TrajectoryJointController:
 
   @torch.no_grad()
   def step(self, trajectory, qpos, qvel, *, start=0, trajectory_mask=None):
-    """Return ``qpos_command``, diagnostic ``implied_qvel`` and ``raw_action``.
+    """Return the first command and the complete predicted action chunk.
 
     ``qpos`` and ``qvel`` are measured at the beginning of this interval. This
     method does not advance a simulator, search IK, or read reference joints.
@@ -211,6 +222,9 @@ class TrajectoryJointController:
     The scaled action is an absolute neutral-relative goal chart, reconstructed
     from robot.neutral with unit-time manifold integration. Control dt is only
     used for the implied interval velocity; it does not scale the position goal.
+    A chunk policy also returns ``raw_action_chunk[K,A]``,
+    ``qpos_command_chunk[K,nq]`` and ``implied_qvel_chunk[K,nv]``. Only its
+    first frame is the immediate command; the next call replans from feedback.
     """
     qpos = np.asarray(qpos, dtype=float)
     qvel = np.asarray(qvel, dtype=float)
@@ -245,23 +259,32 @@ class TrajectoryJointController:
       trajectory_mask=torch.as_tensor(valid[None], dtype=torch.float32, device=self.device),
     )
     raw = action.detach().float().cpu().numpy()
-    if raw.shape != (1, self.nv) or not np.isfinite(raw).all():
-      raise ValueError("Policy must return finite joint-position-goal actions [1,nv]")
-    raw = raw[0].astype(float)
+    expected = ((1, self.action_dim) if self.action_chunk == 1
+                else (1, self.action_chunk, self.action_dim))
+    if raw.shape != expected or not np.isfinite(raw).all():
+      raise ValueError(f"Policy must return finite active joint-position-goal actions {expected}")
+    raw_chunk = raw.reshape(self.action_chunk, self.action_dim).astype(float)
     # Collection, checkpoint evaluation and this controller all use the same
     # ideal-goal transition. Hardware still supplies the next measured state.
     self.executor.dt = self.dt
-    reached_state = self.executor(
-      torch.as_tensor(feedback_state, dtype=torch.float64, device=self.device),
-      torch.as_tensor(raw, dtype=torch.float64, device=self.device),
-    ).cpu().numpy()
-    goal_chart, implied_velocity = np.split(reached_state, 2)
-    command_position = self.robot.neutral.copy()
-    mujoco.mj_integratePos(self.robot.model, command_position, goal_chart, 1.0)
+    reached_state = torch.as_tensor(feedback_state, dtype=torch.float64, device=self.device)
+    chunk_actions = torch.as_tensor(raw_chunk, dtype=torch.float64, device=self.device)
+    reached_states = []
+    for chunk_action in chunk_actions:
+      reached_state = self.executor(reached_state, chunk_action)
+      reached_states.append(reached_state)
+    reached_states = torch.stack(reached_states).cpu().numpy()
+    goal_charts, implied_velocities = np.split(reached_states, 2, axis=-1)
+    command_positions = np.repeat(self.robot.neutral[None], self.action_chunk, axis=0)
+    for command_position, goal_chart in zip(command_positions, goal_charts, strict=True):
+      mujoco.mj_integratePos(self.robot.model, command_position, goal_chart, 1.0)
     return {
-      "qpos_command": command_position,
-      "implied_qvel": implied_velocity,
-      "raw_action": raw,
+      "qpos_command": command_positions[0].copy(),
+      "implied_qvel": implied_velocities[0].copy(),
+      "raw_action": raw_chunk[0].copy(),
+      "raw_action_chunk": raw_chunk,
+      "qpos_command_chunk": command_positions,
+      "implied_qvel_chunk": implied_velocities,
     }
 
 
@@ -304,12 +327,16 @@ def predict_joint_trajectory(
   if qvel.shape != (robot.model.nv,) or not np.isfinite(qvel).all():
     raise ValueError("initial_qvel must be a finite nv-vector")
   positions, velocities, actions = [qpos.copy()], [qvel.copy()], []
+  action_chunks, position_chunks, velocity_chunks = [], [], []
   for frame in range(frames - 1):
     command = controller.step(targets, qpos, qvel, start=frame + 1)
     qpos, qvel = command["qpos_command"], command["implied_qvel"]
     positions.append(qpos.copy())
     velocities.append(qvel.copy())
     actions.append(command["raw_action"])
+    action_chunks.append(command["raw_action_chunk"])
+    position_chunks.append(command["qpos_command_chunk"])
+    velocity_chunks.append(command["implied_qvel_chunk"])
   positions, velocities = np.asarray(positions), np.asarray(velocities)
   result = {
     "time_s": sampled["time_s"],
@@ -319,7 +346,14 @@ def predict_joint_trajectory(
     "qvel": velocities,
     "qpos_command": positions[1:].copy(),
     "implied_qvel": velocities[1:].copy(),
-    "raw_action": np.asarray(actions, dtype=float).reshape(frames - 1, robot.model.nv),
+    "raw_action": np.asarray(actions, dtype=float).reshape(frames - 1, controller.action_dim),
+    "raw_action_chunk": np.asarray(action_chunks, dtype=float).reshape(
+      frames - 1, controller.action_chunk, controller.action_dim),
+    "qpos_command_chunk": np.asarray(position_chunks, dtype=float).reshape(
+      frames - 1, controller.action_chunk, robot.model.nq),
+    "implied_qvel_chunk": np.asarray(velocity_chunks, dtype=float).reshape(
+      frames - 1, controller.action_chunk, robot.model.nv),
+    "action_dof_indices": np.asarray(controller.action_dof_indices, dtype=np.int64),
     "eef_names": np.asarray(robot.eef_names, dtype=str),
     "eef_poses": sampled["eef_poses"],
     "coordinate_frame": np.asarray("world"),
@@ -333,6 +367,10 @@ def predict_joint_trajectory(
       "command_semantics": "joint_position_goal",
       "action_layout": "neutral_tangent_displacement",
       "action_reference": "next_state_position",
+      "action_dim": controller.action_dim,
+      "action_chunk": controller.action_chunk,
+      "action_chunk_execution": "execute_first_frame_and_replan_each_step",
+      "action_dof_indices": controller.action_dof_indices,
       "coordinate_frame": "world",
       "pose_mode": "absolute",
       "implied_qvel_semantics": "adjacent position-goal difference/dt, diagnostic only",

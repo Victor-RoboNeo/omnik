@@ -2,6 +2,7 @@
 # Usage: bash script/train_policy.sh DATA_DIR --tag TAG [train-policy arguments...]
 # Examples:
 #   bash script/train_policy.sh /path/to/dataset --tag t1_v1 --steps 200000
+#   bash script/train_policy.sh /path/to/dataset --tag t1_chunk5 --action-chunk 5 --steps 200000
 #   bash script/train_policy.sh /path/to/dataset --tag t1_v1 --resume /path/to/policy.pt --steps 300000
 # Optional environment overrides: PYTHON, ROBOT_CONFIG, WORLD_MODEL,
 # DEVICE, NPROC_PER_NODE (policy supports multiple GPUs through torchrun).
@@ -15,6 +16,7 @@ if [[ "$1" == "--help" || "$1" == "-h" ]]; then
   echo "Usage: bash $0 DATA_DIR --tag TAG [train-policy arguments...]"
   echo "Input: DATA_DIR/joints; world model: output/checkpoints/TAG/world_model/world_model.pt"
   echo "Output: output/checkpoints/TAG/policy/policy.pt"
+  echo "--action-chunk K: future active-joint goals per prediction (default: 1)"
   exit 0
 fi
 project_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"

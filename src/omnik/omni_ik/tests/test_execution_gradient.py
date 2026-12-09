@@ -7,6 +7,81 @@ from torch import nn
 
 from omnik.omni_ik.env.execution import JointGoalExecutor
 from omnik.omni_ik.env.rollout_env import IKTrajectoryWorldModelEnv
+from omnik.omni_ik.policy.policy import TrajectoryPolicy
+
+
+def test_active_action_order_holds_inactive_feedback_and_preserves_gradients():
+  execute = JointGoalExecutor(
+    4, 0.1, [2., 3.], [.1, .2], action_dof_indices=[2, 0],
+  ).double()
+  state = torch.tensor([[.3, .7, -.2, -.4, 9., 8., 7., 6.]], dtype=torch.float64)
+  action = torch.tensor([[.5, -.5]], dtype=torch.float64, requires_grad=True)
+  assert execute.action_dim == 2
+  decoded = execute.decode(action)
+  torch.testing.assert_close(decoded, torch.tensor([[-1.3, 0., 1.1, 0.]], dtype=torch.float64))
+  torch.testing.assert_close(execute.encode(decoded), action)
+  result = execute(state, action)
+  torch.testing.assert_close(result[:, :4], torch.tensor([[-1.3, .7, 1.1, -.4]], dtype=torch.float64))
+  torch.testing.assert_close(result[:, 4:], torch.tensor([[-16., 0., 13., 0.]], dtype=torch.float64))
+  result[:, :4].sum().backward()
+  torch.testing.assert_close(action.grad, torch.tensor([[2., 3.]], dtype=torch.float64))
+
+
+@pytest.mark.parametrize("action_chunk", [1, 3])
+@pytest.mark.parametrize("joint_goal_dropout", [False, True])
+def test_policy_outputs_only_configured_active_dofs(action_chunk, joint_goal_dropout):
+  policy = TrajectoryPolicy({
+    "nv": 4, "action_dim": 2, "action_dof_indices": [2, 0],
+    "trajectory_length": 5, "eef_goal_dim": 11,
+    "joint_goal_dropout": joint_goal_dropout, "latent_dim": 4,
+    "hidden_dims": [16, 8], "latent_bc_weight": 0., "history_length": 1,
+    "action_chunk": action_chunk,
+  }).eval()
+  output = policy(torch.zeros(3, 1, 8), torch.zeros(3, 5, 11))
+  expected_shape = (3, 2) if action_chunk == 1 else (3, action_chunk, 2)
+  assert output.shape == expected_shape
+  assert policy.action_dim == 2
+  assert policy.actor.action_dim == 2
+  assert policy.actor.action_chunk == action_chunk
+  assert policy.spec["action_chunk"] == action_chunk
+  assert torch.isfinite(output).all()
+  observations = TensorDict({
+    "history": torch.zeros(3, 1, 8),
+    "goal_motion": torch.zeros(3, 8),
+    "goal_trajectory": torch.zeros(3, 5 * 12 + 8),
+    "joint_goal_mask": torch.zeros(3, 1),
+  }, batch_size=[3])
+  eager = policy.actor(observations)
+  assert eager.shape == expected_shape
+  eager.sum().backward()
+  eager_gradients = [None if parameter.grad is None else parameter.grad.clone()
+                     for parameter in policy.actor.parameters()]
+  policy.actor.zero_grad(set_to_none=True)
+  compiled_actor = torch.compile(policy.actor, backend="aot_eager", fullgraph=True)
+  compiled = compiled_actor(observations)
+  assert compiled.shape == expected_shape
+  torch.testing.assert_close(compiled, eager)
+  compiled.sum().backward()
+  for parameter, expected_gradient in zip(policy.actor.parameters(), eager_gradients, strict=True):
+    if expected_gradient is None:
+      assert parameter.grad is None
+    else:
+      torch.testing.assert_close(parameter.grad, expected_gradient)
+  # The decoder contains a separate supervised output for every future frame.
+  torch.testing.assert_close(
+    policy.actor.decoder[-1].bias.grad.reshape(action_chunk, 2),
+    torch.full((action_chunk, 2), 3.),
+  )
+
+
+def test_policy_rejects_invalid_action_chunk():
+  with pytest.raises(ValueError, match="action_chunk"):
+    TrajectoryPolicy({
+      "nv": 4, "action_dim": 2, "action_dof_indices": [2, 0],
+      "trajectory_length": 5, "eef_goal_dim": 11, "latent_dim": 4,
+      "hidden_dims": [16, 8], "latent_bc_weight": 0., "history_length": 1,
+      "action_chunk": 0,
+    })
 
 
 class _AuxRepresentation:

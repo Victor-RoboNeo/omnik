@@ -169,6 +169,8 @@ def _parser():
   policy.add_argument("--horizon", type=int, default=32)
   policy.add_argument("--num-batches", type=int, default=1)
   policy.add_argument("--trajectory-length", type=int, default=5)
+  policy.add_argument("--action-chunk", type=int, default=1,
+                      help="Future active-joint goals output per prediction (default: 1)")
   policy.add_argument(
     "--hidden-dims", type=int, nargs="+", default=[2048, 1024, 512, 256]
   )
@@ -713,6 +715,7 @@ def main(argv=None):
           task_rewards=args.task_rewards,
           history_length=args.history_length,
           trajectory_length=args.trajectory_length,
+          action_chunk=args.action_chunk,
           horizon=args.horizon,
           num_batches=args.num_batches,
           hidden_dims=tuple(args.hidden_dims),

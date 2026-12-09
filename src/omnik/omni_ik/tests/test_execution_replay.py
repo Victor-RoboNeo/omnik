@@ -101,7 +101,7 @@ class _SlideKinematics:
     return root, pos[..., None, :], quat[..., None, :], vel[..., None, :], vel[..., None, :] * 0
 
 
-def _collector(*, noise=0.):
+def _collector(*, noise=0., policy=None):
   positions = torch.cat([torch.arange(12) * .001, 1 + torch.arange(12) * .001])
   states = torch.stack([positions, positions * 0 + .03], -1)
   next_states = states.clone()
@@ -115,7 +115,7 @@ def _collector(*, noise=0.):
   cached = {name: TensorDict(dict(zip(BODY_FIELDS, kinematics.body_state(value), strict=True)),
                              batch_size=[len(states)])
             for name, value in tensors.items() if name in ("state", "next_state")}
-  policy = _EEFTargetPolicy()
+  policy = _EEFTargetPolicy() if policy is None else policy
   return IKPolicyCollector(policy, JointGoalExecutor(1, 1 / 30, [1.], [0.]),
     kinematics, tensors, states[:, None], windows, cached,
     timeline=torch.arange(24),
@@ -135,6 +135,51 @@ def test_one_control_frame_per_collection_and_causal_actor_replay():
   assert history.shape == (19, 1, 2)
   torch.testing.assert_close(frames["state"], history[:, -1])
   assert set(frames.keys()) == {"state", "action", "prev_action", "motion_time", "terminated", "truncated", "actor_eligible"}
+
+
+class _ChunkEEFTargetPolicy(_EEFTargetPolicy):
+  action_chunk = 3
+
+  def __init__(self):
+    super().__init__()
+    self.calls = 0
+
+  def forward(self, observation):
+    self.calls += 1
+    first = observation["goal_motion"][:, :1]
+    return first[:, None] + torch.arange(3, device=first.device)[None, :, None] * .001
+
+
+def test_chunk_collection_consumes_future_goals_and_replay_stays_single_frame():
+  policy = _ChunkEEFTargetPolicy()
+  collector = _collector(policy=policy)
+  collector.motion_time.zero_()
+  collector.state = collector.tensors["state"][:1].repeat(8, 1)
+  collector.history = collector.state[:, None].clone()
+  collector.prev_action = collector._state_action(collector.state)
+  for index in range(4):
+    fresh = collector.step()
+    torch.testing.assert_close(fresh["action"], fresh["reference_state"][:, :1])
+    assert fresh["action"].shape == (8, 1)
+    assert policy.calls == index // 3 + 1
+  batch = collector.wm_batch(4, 2)
+  assert batch["action"].shape == (4, 2, 1)
+
+
+def test_chunk_collection_discards_queued_goals_when_an_episode_resets():
+  policy = _ChunkEEFTargetPolicy()
+  collector = _collector(policy=policy)
+  collector.motion_time.zero_()
+  collector.motion_time[0] = 11
+  collector.state = collector.tensors["state"][collector.motion_time].clone()
+  collector.history = collector.state[:, None].clone()
+  collector.prev_action = collector._state_action(collector.state)
+  collector.step()
+  assert collector._chunk_position[0] == 3
+  assert torch.equal(collector._chunk_position[1:], torch.ones(7, dtype=torch.long))
+  fresh = collector.step()
+  torch.testing.assert_close(fresh["action"], fresh["reference_state"][:, :1])
+  assert policy.calls == 2
 
 
 def test_original_ring_wm_samples_do_not_cross_resets_and_align_actions():

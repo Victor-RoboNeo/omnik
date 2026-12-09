@@ -27,7 +27,7 @@ from omnik.learners.policy_learner import (
 from omnik.models import MultiEncoderAE, build_mlp
 from omnik.utils.ratio import Ratio
 
-from omnik.omni_ik.data.data import ACTION_GOAL_LAYOUT, ACTION_GOAL_REFERENCE, KINEMATIC_ACTION_KIND, kinematics_spec, load_dataset
+from omnik.omni_ik.data.data import ACTION_GOAL_LAYOUT, ACTION_GOAL_REFERENCE, KINEMATIC_ACTION_KIND, kinematics_spec, load_dataset, action_dof_indices as _action_dof_indices
 from omnik.omni_ik.data.io import metadata
 from omnik.omni_ik.env.kinematics import DifferentiableKinematics
 from omnik.omni_ik.env.execution import JointGoalExecutor
@@ -60,7 +60,27 @@ def _condition_signature(info):
   }
 
 
-class JointGoalDropoutActor(MultiEncoderAE):
+class ChunkActor(MultiEncoderAE):
+  """Keep the original encoder/decoder and emit K future active joint goals."""
+
+  def __init__(self, *, action_dim: int, action_chunk: int = 1, **kwargs):
+    if (isinstance(action_chunk, bool)
+        or not isinstance(action_chunk, (int, np.integer)) or action_chunk < 1):
+      raise ValueError("action_chunk must be a positive integer")
+    super().__init__(action_dim=action_dim * int(action_chunk), **kwargs)
+    self.action_dim = action_dim
+    self.action_chunk = int(action_chunk)
+
+  def _reshape_action(self, action: torch.Tensor) -> torch.Tensor:
+    if self.action_chunk == 1:
+      return action
+    return action.reshape(*action.shape[:-1], self.action_chunk, self.action_dim)
+
+  def forward(self, obs_td: TensorDict) -> torch.Tensor:
+    return self._reshape_action(super().forward(obs_td))
+
+
+class JointGoalDropoutActor(ChunkActor):
   """Keep EEF/state conditioning while dropping an entire joint-goal group.
 
   The base actor is configured with one ``trajectory`` task whose goal width
@@ -110,7 +130,8 @@ class JointGoalDropoutActor(MultiEncoderAE):
     history_n = self.obs_normalizer(obs_td["history"])
     self._aux_loss = raw_goal.new_zeros(raw_goal.shape[0])
     self._joint_goal_available_fraction = mask.to(dtype=raw_goal.dtype).mean().detach()
-    return self.decoder(torch.cat([z, history_n.flatten(start_dim=1)], dim=-1))
+    action = self.decoder(torch.cat([z, history_n.flatten(start_dim=1)], dim=-1))
+    return self._reshape_action(action)
 
   def auxiliary_stats(self) -> dict[str, torch.Tensor]:
     stats = super().auxiliary_stats()
@@ -133,6 +154,11 @@ class TrajectoryPolicy(nn.Module):
     super().__init__()
     self.spec = dict(spec)
     nv = spec["nv"]
+    action_dim = len(_action_dof_indices(spec, nv))
+    self.action_dim = action_dim
+    self.action_chunk = spec.get("action_chunk", 1)
+    self.spec["action_dim"] = action_dim
+    self.spec["action_dof_indices"] = _action_dof_indices(spec, nv)
     trajectory_dim = spec["trajectory_length"] * (spec["eef_goal_dim"] + 1)
     self.joint_goal_dropout = bool(spec.get("joint_goal_dropout", False))
     if self.joint_goal_dropout:
@@ -144,11 +170,12 @@ class TrajectoryPolicy(nn.Module):
         IKTaskSpec(name="motion", goal_dim=2 * nv),
         IKTaskSpec(name="trajectory", goal_dim=trajectory_dim + 2 * nv),
       ]
-      actor_class, actor_kwargs = MultiEncoderAE, {}
+      actor_class, actor_kwargs = ChunkActor, {}
       slot_mix = {"motion": 0.5, "trajectory": 0.5}
     self.actor = actor_class(
       obs_dim=2 * nv,
-      action_dim=nv,
+      action_dim=action_dim,
+      action_chunk=self.action_chunk,
       task_specs=tasks,
       slot_mix=slot_mix,
       latent_dim=spec["latent_dim"],
@@ -157,6 +184,8 @@ class TrajectoryPolicy(nn.Module):
       history_length=spec["history_length"],
       **actor_kwargs,
     )
+    self.action_chunk = self.actor.action_chunk
+    self.spec["action_chunk"] = self.action_chunk
 
   def forward(self, history, trajectory=None, trajectory_mask=None, motion_goal=None,
               joint_goal_mask=None):
@@ -308,7 +337,7 @@ def train_inverse_policy(
   num_envs=2048, wm_batch_size=1024, wm_num_batches=10, replay_ratio=16.0,
   joint_goal_dropout=False, joint_goal_dropout_warmup_steps=20000,
   joint_goal_dropout_ramp_steps=80000, joint_goal_dropout_max=0.8,
-  task_rewards=False,
+  task_rewards=False, action_chunk=1,
 ):
   """Original SuperMimic collection/Ratio/WM/actor-critic loop for EEF tasks.
 
@@ -349,6 +378,10 @@ def train_inverse_policy(
     raise ValueError("Training steps, batch sizes and save interval must be positive")
   if horizon < 1:
     raise ValueError("Policy horizon must be positive")
+  if (isinstance(action_chunk, bool)
+      or not isinstance(action_chunk, (int, np.integer))
+      or not 1 <= action_chunk <= horizon):
+    raise ValueError("action_chunk must be an integer between 1 and the policy horizon")
   dropout_config = {
     "warmup_steps": joint_goal_dropout_warmup_steps,
     "ramp_steps": joint_goal_dropout_ramp_steps,
@@ -369,11 +402,18 @@ def train_inverse_policy(
   if "end_effectors" not in info["kinematics"]:
     raise ValueError("Exact TCP evaluation needs EEF kinematics; supply --robot-config")
   nv = data["state"].shape[-1] // 2
+  action_dof_indices = _action_dof_indices(info, nv)
+  action_dim = len(action_dof_indices)
+  if robot_config is not None and action_dof_indices != robot.active_dofs.tolist():
+    raise ValueError("Dataset action DOFs differ from robot-config active DOFs; rebuild the data")
+  if data["kinematic_action"].shape[1] != action_dim:
+    raise ValueError("Dataset joint goals must contain only the configured active DOFs")
   if np.asarray(data["token_context"]).shape != (len(data["state"]), 0):
     raise ValueError("Rebuild transitions without joint-answer context")
   dynamics, saved = load_world_model(world_model, device=device)
   wm_spec = saved["model_spec"]
-  if (wm_spec["token_dim"] != 0 or wm_spec["action_dim"] != nv
+  if (wm_spec["token_dim"] != 0 or wm_spec["action_dim"] != action_dim
+      or _action_dof_indices(wm_spec, nv) != action_dof_indices
       or wm_spec["nv"] != nv or wm_spec["action_input_kind"] != KINEMATIC_ACTION_KIND
       or wm_spec.get("action_layout") != ACTION_GOAL_LAYOUT
       or wm_spec.get("action_reference") != ACTION_GOAL_REFERENCE
@@ -383,6 +423,8 @@ def train_inverse_policy(
     raise ValueError("World model must use this dataset and kinematic joint-goal actions")
   spec = {
     "input_kind": "eef_trajectory_and_robot_history", "nv": nv,
+    "action_dim": action_dim, "action_dof_indices": action_dof_indices,
+    "action_chunk": int(action_chunk),
     "eef_goal_dim": data["eef_target"].shape[1], "history_length": history_length,
     "trajectory_length": trajectory_length,
     "trajectory_layout": "next_eef_targets,valid_mask,current_robot_state",
@@ -517,6 +559,8 @@ def train_inverse_policy(
     "execution": spec["training_execution"], "replay_capacity": replay_capacity,
     "replay_layout": "original_per_environment_time_ring", "seed": seed,
     "collection_steps_per_iteration": 1, "num_envs_per_rank": num_envs,
+    "action_chunk": int(action_chunk),
+    "action_chunk_execution": "predict_K_goals_then_execute_one_per_physical_control_step",
     "replay_ratio": replay_ratio, "step_unit": "physical_control_step",
     "sampling_mode": "return", "return_sampler": asdict(collector.sampler.cfg),
     "collection_slot_mix": {"motion": .5, "trajectory": .5},
@@ -729,6 +773,8 @@ def train_inverse_policy(
   last_saved_updates = -1
   if rank == 0:
     print(json.dumps({"stage": "policy_started", "world_size": world_size,
+      "robot_nv": nv, "action_dim": action_dim, "action_dof_indices": action_dof_indices,
+      "action_chunk": int(action_chunk),
       "batch_size_per_rank": batch_size, "global_batch_size": batch_size * world_size,
       "num_envs_per_rank": num_envs, "global_num_envs": num_envs * world_size,
       "wm_batch_size_per_rank": wm_batch_size, "wm_num_batches": wm_num_batches,
@@ -818,10 +864,14 @@ def train_inverse_policy(
     with torch.no_grad():
       obs = env.reset(start_batch(windows, min(batch_size, len(windows))))
       rewards, positions, velocities, valid_frames = [], [], [], []
+      action_plan = None
       for frame in range(horizon):
         valid = (env.transition_valid[:, frame] & ~env.episode_finished
                  if task_rewards else torch.ones(obs.batch_size[0], dtype=torch.bool, device=device))
-        obs, reward, _ = env.step(policy(obs))
+        if frame % policy.action_chunk == 0:
+          action_plan = policy(obs)
+        action = action_plan if policy.action_chunk == 1 else action_plan[:, frame % policy.action_chunk]
+        obs, reward, _ = env.step(action)
         error = env.rep_state - env.reference_state[:, frame + 1]
         rewards.append(reward)
         positions.append(torch.where(valid[:, None], error[:, :nv].square(), 0))
@@ -847,6 +897,7 @@ def train_inverse_policy(
     "execution": spec["training_execution"], "split": split,
     "command_semantics": spec["command_semantics"], "input_kind": spec["input_kind"],
     "trajectory_length": trajectory_length, "joint_answer_context": bool(joint_goal_dropout),
+    "action_chunk": int(action_chunk),
   }
   if joint_goal_dropout:
     metrics["evaluation_joint_answer_context"] = False

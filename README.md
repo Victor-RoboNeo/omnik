@@ -221,6 +221,17 @@ To continue a run, repeat the same command with `--resume outputs/omni_ik/bi_hom
 
 The actor reads a short end-effector preview and the measured robot state, and it outputs the next joint-position goal in the same neutral tangent chart. Training rolls that goal out inside the world model. Held-out scoring executes the goal directly and compares the resulting wrists with the recorded targets.
 
+The robot JSON controls the output width and order through its active DOFs
+(`active_joints`, plus any configured active ball/free-base coordinates).
+For `bi_home.json`, the policy and world-model action input have 18 channels,
+while the complete 35-DOF robot state remains 70 channels for FK and feedback.
+Checkpoints store `action_dim` and `action_dof_indices`; a different active
+selection or order is rejected when loading or resuming. Execution changes
+only active coordinates, preserves inactive joint positions, and sets their
+commanded velocity to zero. A previous 35-action checkpoint must be retrained
+with its world model for the new 18-action configuration. Existing joint NPZ
+files can be loaded directly; no IK regeneration is needed for this width change.
+
 Keep this checkpoint in its own directory. Policy training also writes a refreshed `world_model.pt` beside the policy file. That file is the online copy. The `--world-model` path above has to remain the checkpoint whose dataset hash matches `joints/`.
 
 ```bash
@@ -239,6 +250,7 @@ python -m omnik.omni_ik train-policy \
 - `--dataset` and `--robot-config` are the same pair used for the world model. The world-model checkpoint stores a hash of that dataset, so a policy trained on a different directory or on a later copy of `joints/` is rejected.
 - `--steps` counts control frames, not optimizer steps. Each frame advances `--num-envs` kinematic executions once. World-model and actor-critic updates are then taken from the replay. The log field `learner_updates` is the actor-update count.
 - `--trajectory-length` is the number of upcoming end-effector targets in one observation. The default is 5, which is 5/30 s after the search above. Frames past the end of an episode are masked.
+- `--action-chunk K` controls how many future active-joint goals one prediction returns (default: `1`). For `bi_home.json`, `K=1` returns `[B,18]`; `K=5` returns `[B,5,18]` (90 output scalars). Collection, imagined rollouts and held-out evaluation execute these goals one per control frame, replanning after K frames. Every chunk head therefore receives the corresponding future reward gradient. `--steps`, `--horizon` and discounting still count physical control frames; K must not exceed `--horizon`. The world model continues to receive one 18-channel action per frame. Changing K requires a newly trained policy output head; its value is stored in the checkpoint. The inference step returns the complete predicted chunk alongside its first command; live teleop replans each tick and executes that first command.
 - `--history-length` is the number of robot states ending at the current frame. The default is 1.
 - `--horizon` is the imagined rollout length. The default is 32, so a training path needs 33 consecutive transitions. `--wm-horizon` defaults to 8 and must stay between 2 and `horizon + 1`.
 - `--num-envs`, `--batch-size`, and `--wm-batch-size` are per process. The defaults are 2048, 2048, and 1024. The command above lowers the first three so this cloth-fold subset can run on one GPU. A full run puts those three back to the defaults and raises `--steps`.

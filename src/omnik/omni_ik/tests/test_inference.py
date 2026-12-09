@@ -26,6 +26,7 @@ class _Robot:
       + '<site name="hand" pos="0 0 .2"/></body></worldbody></mujoco>'
     )
     self.neutral = self.model.qpos0.copy()
+    self.active_dofs = np.arange(self.model.nv)
     self.eef_names = ["hand"]
     self.fingerprint = "inference-test-" + kind
 
@@ -44,19 +45,24 @@ class _Robot:
 
 
 class _Policy(nn.Module):
-  def __init__(self, robot, action=None, *, scale=None, offset=None):
+  def __init__(self, robot, action=None, *, scale=None, offset=None, action_chunk=1):
     super().__init__()
     nv = robot.model.nv
+    active = robot.active_dofs.tolist()
+    action_dim = len(active)
     self.spec = {
       "model_fingerprint": robot.fingerprint,
       "eef_names": robot.eef_names,
       "nv": nv,
+      "action_dim": action_dim,
+      "action_chunk": action_chunk,
+      "action_dof_indices": active,
       "dt": 1 / 30,
       "trajectory_length": 5,
       "history_length": 2,
       "eef_goal_dim": 11,
-      "action_scale": [1.0] * nv if scale is None else scale,
-      "action_offset": [0.0] * nv if offset is None else offset,
+      "action_scale": [1.0] * action_dim if scale is None else scale,
+      "action_offset": [0.0] * action_dim if offset is None else offset,
       "command_semantics": "joint_position_goal",
       "action_layout": "neutral_tangent_displacement",
       "action_reference": "next_state_position",
@@ -67,8 +73,11 @@ class _Policy(nn.Module):
   def forward(self, history, *, trajectory, trajectory_mask):
     self.calls.append((history.clone(), trajectory.clone(), trajectory_mask.clone()))
     if self.action is None:
-      return trajectory[:, 0, :1].expand(-1, self.spec["nv"])
-    return history.new_tensor(self.action)[None].expand(history.shape[0], -1)
+      if self.spec["action_chunk"] == 1:
+        return trajectory[:, 0, :1].expand(-1, self.spec["action_dim"])
+      return trajectory[:, :self.spec["action_chunk"], :1].expand(-1, -1, self.spec["action_dim"])
+    action = history.new_tensor(self.action)
+    return action[None].expand(history.shape[0], *action.shape)
 
 
 def _trajectory(x):
@@ -86,6 +95,52 @@ def _trajectory(x):
 
 
 class InferenceTests(unittest.TestCase):
+  def test_chunk_returns_future_goals_and_executes_first_with_feedback_replanning(self):
+    robot = _Robot()
+    policy = _Policy(robot, [[.1], [.2], [.3]], action_chunk=3)
+    controller = TrajectoryJointController(robot, policy)
+    result = controller.step(_trajectory([0., .1, .2, .3]), robot.neutral, np.zeros(1))
+    self.assertEqual(result["raw_action"].shape, (1,))
+    np.testing.assert_allclose(result["raw_action_chunk"], [[.1], [.2], [.3]], atol=1e-7)
+    np.testing.assert_allclose(result["qpos_command_chunk"], [[.1], [.2], [.3]], atol=1e-7)
+    np.testing.assert_allclose(result["qpos_command"], [.1], atol=1e-7)
+    np.testing.assert_allclose(result["implied_qvel_chunk"], [[3.], [3.], [3.]], atol=1e-5)
+    again = controller.step(_trajectory([.4]), np.asarray([.5]), np.zeros(1))
+    self.assertEqual(len(policy.calls), 2)
+    np.testing.assert_allclose(again["qpos_command"], [.1], atol=1e-7)
+    np.testing.assert_allclose(again["implied_qvel"], [-12.], atol=1e-5)
+    predicted = predict_joint_trajectory(robot, policy, _trajectory([0., .1, .2, .3]), robot.neutral)
+    self.assertEqual(predicted["raw_action_chunk"].shape, (3, 3, 1))
+    self.assertEqual(predicted["qpos_command_chunk"].shape, (3, 3, 1))
+    np.testing.assert_allclose(predicted["qpos"][:, 0], [0., .1, .1, .1], atol=1e-7)
+    self.assertEqual(metadata(predicted)["action_chunk"], 3)
+
+  def test_compact_active_action_keeps_other_measured_joints_fixed(self):
+    robot = _Robot("free")
+    robot.active_dofs = np.asarray([5, 0])
+    policy = _Policy(robot, [.4, .2])
+    controller = TrajectoryJointController(robot, policy)
+    measured = robot.neutral.copy()
+    measured[:3] = [.1, .3, .5]
+    result = controller.step(_trajectory([0.]), measured, np.ones(robot.model.nv))
+    self.assertEqual(result["raw_action"].shape, (2,))
+    self.assertEqual(controller.action_dim, 2)
+    np.testing.assert_allclose(result["qpos_command"][:3], [.2, .3, .5], atol=1e-7)
+    chart = robot.difference(robot.neutral, result["qpos_command"])
+    np.testing.assert_allclose(chart[3:], [0., 0., .4], atol=1e-7)
+    np.testing.assert_array_equal(result["implied_qvel"][[1, 2, 3, 4]], 0.)
+    predicted = predict_joint_trajectory(robot, policy, _trajectory([0., .1, .2]), measured)
+    self.assertEqual(predicted["raw_action"].shape, (2, 2))
+    np.testing.assert_array_equal(predicted["action_dof_indices"], [5, 0])
+    np.testing.assert_allclose(predicted["qpos"][:, 1:3], [[.3, .5]] * 3)
+
+  def test_policy_active_order_must_match_robot_config(self):
+    robot = _Robot("free")
+    policy = _Policy(robot, np.zeros(robot.model.nv).tolist())
+    robot.active_dofs = np.asarray([5, 0])
+    with self.assertRaisesRegex(ValueError, "active DOFs"):
+      TrajectoryJointController(robot, policy)
+
   def test_live_relative_pose_uses_default_tool_local_axes_and_fixed_anchor(self):
     robot = _Robot("free")
     half = np.sqrt(0.5)

@@ -3,7 +3,7 @@
 # DATASET_DIR contains *.h5, or contains a data_h5/ folder.
 # Optional environment settings: PYTHON, THRESHOLD_CM, ROTATION_DEG,
 # ATTEMPTS_PER_FRAME, CANDIDATES, NODES, POSITION_TOLERANCE.
-# ROTATION_DEG is both the H5 rotation-jump limit and build2's orientation tolerance.
+# ROTATION_DEG is the H5 jump limit, the trans smoothing limit, and build2's orientation tolerance.
 set -euo pipefail
 
 if [[ $# -lt 1 || $# -gt 2 ]]; then
@@ -20,8 +20,8 @@ check_dir="$dataset_dir/check"
 joints_dir="$dataset_dir/joints"
 npz_dir="$check_dir/npz"
 build_dir="$check_dir/build2"
-# One angle for the H5 filter and for build2 acceptance.
-rotation_deg="${ROTATION_DEG:-15}"
+# One angle for the H5 check, trans smoothing, and build2 acceptance.
+rotation_deg="${ROTATION_DEG:-8}"
 cd -- "$project_dir"
 export PYTHONDONTWRITEBYTECODE=1
 export OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-1}"
@@ -32,7 +32,7 @@ if [[ ${#raw_files[@]} -eq 0 ]]; then
   echo "No top-level H5 files in $raw_dir" >&2
   exit 2
 fi
-# Do not mix old trajectories with the current filtering result.
+# Do not mix old trajectories with the current conversion.
 for directory in "$npz_dir" "$joints_dir" "$build_dir/joints" "$build_dir/libraries"; do
   existing=("$directory"/*.npz)
   if [[ ${#existing[@]} -gt 0 ]]; then
@@ -49,7 +49,7 @@ for recording in "${raw_files[@]}"; do
   ln -s -- "$recording" "$work_dir/raw/$(basename -- "$recording")"
 done
 
-echo "[1/4] Check H5 jumps"
+echo "[1/3] Check H5 jumps"
 check_status=0
 "$python_bin" -m omnik.omni_ik check-data \
   --input "$work_dir/raw" --output "$check_dir/check_report.json" \
@@ -69,15 +69,11 @@ report['input_dir'] = sys.argv[2]
 path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n')
 PY
 
-echo "[2/4] Filter bad increments; keep separate continuous H5 segments"
-"$python_bin" -m omnik.omni_ik filter-data \
-  --input "$work_dir/raw" --report "$check_dir/check_report.json" \
-  --output "$work_dir/filtered" > "$check_dir/filter_report.json"
-
-echo "[3/4] Convert filtered H5 to trajectory NPZ"
+echo "[2/3] Convert H5 to trajectory NPZ"
 trans_status=0
 "$python_bin" -m omnik.ik_gen trans \
-  --input "$work_dir/filtered" --keys left_pose right_pose \
+  --input "$work_dir/raw" --keys left_pose_abs right_pose_abs \
+  --threshold-cm "${THRESHOLD_CM:-3}" --rotation-deg "$rotation_deg" \
   --output "$npz_dir" > "$check_dir/trans_summary.json" || trans_status=$?
 if [[ -f "$npz_dir/trans_report.json" ]]; then
   mv -- "$npz_dir/trans_report.json" "$check_dir/trans_report.json"
@@ -88,7 +84,7 @@ if [[ ${#converted[@]} -eq 0 || $trans_status -ne 0 && $trans_status -ne 2 ]]; t
   exit 2
 fi
 
-echo "[4/4] Build2: 30 Hz, 3 cm / ${rotation_deg} degrees"
+echo "[3/3] Build2: 30 Hz, 3 cm / ${rotation_deg} degrees"
 build_status=0
 # ik_gen trans already applies the Pico-to-tool basis transform.
 # Use robot here to avoid applying that transform a second time.
@@ -99,7 +95,7 @@ build_status=0
   --output "$build_dir" --fps 30 \
   --attempts-per-frame "${ATTEMPTS_PER_FRAME:-4}" \
   --candidates "${CANDIDATES:-4}" --top-k 2 --beam-width 32 \
-  --position-tolerance "${POSITION_TOLERANCE:-0.03}" \
+  --position-tolerance "${POSITION_TOLERANCE:-0.05}" \
   --orientation-tolerance-deg "$rotation_deg" \
   --orientation-radius-deg "$(awk -v limit="$rotation_deg" 'BEGIN { r = 1.5; if (r > limit + 0) r = limit + 0; printf "%.6f", r }')" \
   --nodes "${NODES:-16}" --seed 0 > "$check_dir/build2_run.json" || build_status=$?

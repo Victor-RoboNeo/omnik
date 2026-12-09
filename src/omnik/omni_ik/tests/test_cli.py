@@ -12,6 +12,15 @@ from omnik.omni_ik.tests.test_data import _fixture
 from omnik.omni_ik.data.trajectory import dataset_trajectory_windows
 
 
+@pytest.mark.parametrize("extra,expected", [([], 1), (["--action-chunk", "5"], 5)])
+def test_train_policy_parser_accepts_action_chunk(extra, expected):
+  args = cli._parser().parse_args([
+    "train-policy", "--dataset", "joints", "--world-model", "wm.pt",
+    "--output", "policy.pt", *extra,
+  ])
+  assert args.action_chunk == expected
+
+
 def test_dataset_preserves_source_episode_and_offsets_window_candidates(
   tmp_path, monkeypatch
 ):

@@ -70,6 +70,9 @@ class BpttPolicyLearner:
     self.actor = policy
     self.wm_env = wm_env
     self.cfg = cfg
+    self.action_chunk = int(getattr(policy, "action_chunk", 1))
+    if not 1 <= self.action_chunk <= cfg.horizon:
+      raise ValueError("action_chunk must be between 1 and the physical-step horizon")
     self.actor_params = list(self.actor.parameters())
     self.actor_optimizers = build_optimizers(
       [self.actor], self.cfg.lr, betas=(0.9, self.cfg.beta2), device=device
@@ -108,13 +111,26 @@ class BpttPolicyLearner:
     tracking_reward = 0.0
     rollout: list[TensorDict] = []
     for t in range(cfg.horizon):
-      actions = self._rollout_actor(obs)
+      if t % self.action_chunk == 0:
+        planned_actions = self._rollout_actor(obs)
+        if self.action_chunk > 1 and (
+          planned_actions.ndim != 3
+          or planned_actions.shape[1] != self.action_chunk
+        ):
+          raise ValueError("Chunk actor must return [batch, action_chunk, action_dim]")
+        planned_aux_loss = getattr(self.actor, "auxiliary_loss", lambda: 0.0)()
+      # The world model, rewards and critic still advance one physical frame.
+      # Reusing the same differentiable chunk trains every head through BPTT;
+      # no chunk is detached or collapsed into its first action.
+      actions = (planned_actions if self.action_chunk == 1
+                 else planned_actions[:, t % self.action_chunk])
       next_obs, reward, term_prob = self.wm_env.step(actions)
       tracking_reward = tracking_reward + reward.detach()
       step = {"critic": obs["critic"], "reward": reward, "done": term_prob}
       rollout.append(TensorDict(step, batch_size=reward.shape).detach())
       ret = ret + cfg.gamma**t * survival * reward
-      aux_loss = aux_loss + getattr(self.actor, "auxiliary_loss", lambda: 0.0)()
+      # Preserve the auxiliary loss's original weight per physical frame.
+      aux_loss = aux_loss + planned_aux_loss
       if cfg.survival_masking:
         survival = survival * (1 - term_prob)
       obs = next_obs

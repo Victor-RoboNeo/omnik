@@ -22,6 +22,26 @@ KINEMATIC_ACTION_SEMANTICS = (
 )
 
 
+def action_dof_indices(spec, nv):
+  """Ordered neutral-chart coordinates controlled by the robot configuration."""
+  indices = spec.get("action_dof_indices", list(range(nv)))
+  if (not isinstance(indices, (list, tuple)) or not indices
+      or any(isinstance(i, bool) or not isinstance(i, (int, np.integer))
+             or not 0 <= i < nv for i in indices)
+      or len(set(indices)) != len(indices)):
+    raise ValueError("action_dof_indices must contain distinct valid DOF indices")
+  if int(spec.get("action_dim", len(indices))) != len(indices):
+    raise ValueError("action_dim differs from action_dof_indices")
+  return [int(i) for i in indices]
+
+
+def action_spec(robot):
+  indices = [int(i) for i in robot.active_dofs]
+  schema = dof_schema(robot)
+  return {"action_dim": len(indices), "action_dof_indices": indices,
+          "action_joint_names": [schema[i]["joint"] for i in indices]}
+
+
 def load_dataset(path, *, robot_config=None):
   """Read full IK trajectories and form reference rows only in memory.
 
@@ -31,7 +51,25 @@ def load_dataset(path, *, robot_config=None):
   """
   path = Path(path).expanduser()
   if not path.is_dir():
-    return read_npz(path)
+    data = read_npz(path)
+    if robot_config is not None and "kinematic_action" in data:
+      from omnik.ik_gen.kinematics import RobotModel
+
+      robot = RobotModel(robot_config)
+      info = metadata(data)
+      configured = action_spec(robot)
+      indices = action_dof_indices(info, robot.model.nv)
+      if "action_dof_indices" in info:
+        if indices != configured["action_dof_indices"]:
+          raise ValueError("Dataset action DOFs differ from the robot configuration")
+      else:
+        # Legacy transition files stored all nv goals. Select active commands
+        # in memory; the source data and full measured-state layout stay intact.
+        data["kinematic_action"] = np.asarray(data["kinematic_action"])[:,
+                                      configured["action_dof_indices"]]
+      info.update(configured)
+      data["metadata_json"] = json_array(info)
+    return data
   files = sorted(path.rglob("*.npz"))
   if not files:
     raise ValueError(f"No trajectory NPZ files in {path}")
@@ -274,6 +312,7 @@ def make_transitions(robot, paths, *, source_id=None, fps=30.0):
     "dt": 1 / fps,
     "state_layout": "neutral_tangent_displacement,qvel",
     "nv": nv,
+    **action_spec(robot),
     "eef_names": list(robot.eef_names),
     "eef_target_layout": "world_xyz,rotation6d,position_mask,orientation_mask_per_eef",
     "velocity_sampling": "backward difference; first frame copies first interval",
@@ -325,7 +364,8 @@ def make_transitions(robot, paths, *, source_id=None, fps=30.0):
     "next_state": state[:, 1:].reshape(-1, 2 * nv),
     "token_context": np.empty((p * (t - 1), 0), dtype=np.float32),
     "interval_qvel": interval.reshape(-1, nv).astype(np.float32),
-    "kinematic_action": features[:, 1:, :, 0].reshape(-1, nv).copy(),
+    "kinematic_action": features[:, 1:, :, 0].reshape(-1, nv)[:,
+                           robot.active_dofs].copy(),
     "eef_target": goals.reshape(p * (t - 1), -1).copy(),
     "qpos": np.asarray(paths["qpos"])[:, :-1].reshape(-1, robot.model.nq),
     "next_qpos": np.asarray(paths["qpos"])[:, 1:].reshape(-1, robot.model.nq),
@@ -365,6 +405,9 @@ def merge_transitions(datasets):
       "action_semantics",
       "action_scale",
       "action_offset",
+      "action_dim",
+      "action_dof_indices",
+      "action_joint_names",
     ]:
       if info.get(key) != base.get(key):
         raise ValueError(f"Transition metadata differs: {key}")

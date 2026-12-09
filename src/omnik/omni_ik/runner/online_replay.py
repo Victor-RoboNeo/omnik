@@ -58,9 +58,19 @@ class IKPolicyCollector:
     # observe probability updates without a new graph or a CPU scalar read.
     self.joint_goal_dropout_probability = torch.zeros((), device=self.device)
     nv = tensors["state"].shape[-1] // 2
+    action_dim = self.executor.action_dim
+    self.action_chunk = int(getattr(policy, "action_chunk", 1))
+    if self.action_chunk < 1:
+      raise ValueError("action_chunk must be positive")
+    if self.action_chunk > 1:
+      self._action_chunk = tensors["state"].new_zeros(
+        (self.num_envs, self.action_chunk, action_dim))
+      self._chunk_position = torch.full(
+        (self.num_envs,), self.action_chunk, dtype=torch.long, device=self.device)
+      self._environment_indices = torch.arange(self.num_envs, device=self.device)
     schema = {
-      "state": FieldSpec(2 * nv), "action": FieldSpec(nv),
-      "prev_action": FieldSpec(nv), "motion_time": FieldSpec(dtype=torch.long),
+      "state": FieldSpec(2 * nv), "action": FieldSpec(action_dim),
+      "prev_action": FieldSpec(action_dim), "motion_time": FieldSpec(dtype=torch.long),
       "terminated": FieldSpec(dtype=torch.bool), "truncated": FieldSpec(dtype=torch.bool),
       "actor_eligible": FieldSpec(dtype=torch.bool),
     }
@@ -118,9 +128,7 @@ class IKPolicyCollector:
 
   def _state_action(self, state):
     nv = state.shape[-1] // 2
-    scale, offset = self.executor.action_scale, self.executor.action_offset
-    return torch.where(scale != 0, (state[..., :nv] - offset) / torch.where(
-      scale != 0, scale, torch.ones_like(scale)), torch.zeros_like(state[..., :nv]))
+    return self.executor.encode(state[..., :nv])
 
   def set_reset_distribution(self, weights):
     self.reset_distribution = weights
@@ -165,7 +173,17 @@ class IKPolicyCollector:
       observation["joint_goal_mask"] = self.joint_goal_mask
     # Keep both goal tensors intact. The explicit availability mask represents
     # a missing joint reference; EEF trajectory inputs remain available.
-    action = self.policy(observation).float()
+    if self.action_chunk == 1:
+      action = self.policy(observation).float()
+    else:
+      refresh = self._chunk_position >= self.action_chunk
+      if bool(refresh.any()):
+        prediction = self.policy(observation).float()
+        self._action_chunk = torch.where(
+          refresh[:, None, None], prediction, self._action_chunk)
+        self._chunk_position = torch.where(
+          refresh, torch.zeros_like(self._chunk_position), self._chunk_position)
+      action = self._action_chunk[self._environment_indices, self._chunk_position]
     action = action + torch.randn_like(action) * self.action_noise
     reached = self.executor(state, action)
     actual = self._body_state(reached)
@@ -228,6 +246,10 @@ class IKPolicyCollector:
     self.history = torch.where(done[:, None, None], self.histories[reset_rows], next_history)
     self.prev_action = torch.where(done[:, None], self._state_action(next_state), action)
     self.motion_time = next_frames
+    if self.action_chunk > 1:
+      # Never carry the previous episode's queued goals across a reset.
+      self._chunk_position = torch.where(
+        done, self.action_chunk, self._chunk_position + 1)
     if self.task_rewards:
       goal_history = torch.cat([self.prev_goal_positions[:, 1:], goal_positions[:, None]], dim=1)
       self.prev_goal_positions = torch.where(

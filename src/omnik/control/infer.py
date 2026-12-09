@@ -20,6 +20,7 @@ import numpy as np
 import torch
 
 from omnik.ik_gen.kinematics import RobotModel, rotation, wxyz
+from omnik.omni_ik.data.data import action_dof_indices
 from omnik.omni_ik.data.trajectory import encode_eef_targets, trajectory_window
 from omnik.omni_ik.policy.policy import load_inverse_policy
 
@@ -570,7 +571,7 @@ def _world_target(robot: RobotModel, names: list[str], poses: np.ndarray) -> np.
 
 
 class _ActivePolicy:
-  """18-DOF policy over config active_joints. The MJCF stays 35 DOF and is not sent."""
+  """Predict only config-active goals from the complete measured robot state."""
 
   def __init__(self, robot: RobotModel, checkpoint: Path, device: str):
     self.robot = robot
@@ -578,13 +579,17 @@ class _ActivePolicy:
     policy, _saved = load_inverse_policy(checkpoint, device=device)
     spec = policy.spec
     nv = int(spec["nv"])
-    if nv != len(self.joints):
-      raise ValueError(
-        f"policy is {nv} DOF but config active_joints has {len(self.joints)}"
-      )
+    if nv != robot.model.nv:
+      raise ValueError("policy state width differs from the configured robot")
+    configured_dofs = np.asarray(robot.active_dofs, dtype=int).tolist()
+    if (action_dof_indices(spec, nv) != configured_dofs
+        or int(spec.get("action_dim", nv)) != len(self.joints)
+        or len(configured_dofs) != len(self.joints)):
+      raise ValueError("policy output dimensions/order differ from config active_joints")
     if list(spec.get("eef_names", robot.eef_names)) != list(robot.eef_names):
       raise ValueError("policy EEF order differs from left_wrist, right_wrist")
     self.policy = policy
+    self.action_chunk = int(spec.get("action_chunk", 1))
     self.device = torch.device(device)
     self.dt = CONTROL_DT
     self.window_length = int(spec["trajectory_length"])
@@ -595,7 +600,7 @@ class _ActivePolicy:
     self.history_length = int(spec["history_length"])
     self.scale = np.asarray(spec["action_scale"], dtype=float)
     self.offset = np.asarray(spec["action_offset"], dtype=float)
-    if self.scale.shape != (nv,) or self.offset.shape != (nv,):
+    if self.scale.shape != (len(self.joints),) or self.offset.shape != (len(self.joints),):
       raise ValueError("policy action scale/offset must match the active joints")
     self._history = None
     self._grip_pose: dict[str, np.ndarray] = {}
@@ -614,14 +619,11 @@ class _ActivePolicy:
     self._grip_pose = {}
 
   def _state(self, qpos: np.ndarray, qvel: np.ndarray) -> np.ndarray:
-    chart = np.empty(len(self.joints), dtype=float)
-    speed = np.empty(len(self.joints), dtype=float)
-    for index, name in enumerate(self.joints):
-      _, qadr, dadr = self.robot.scalar[name]
-      chart[index] = float(qpos[qadr] - self.robot.neutral[qadr])
-      speed[index] = float(qvel[dadr])
-    if not np.isfinite(chart).all() or not np.isfinite(speed).all():
-      raise ValueError("measured active joints are not finite")
+    chart = self.robot.difference(self.robot.neutral, np.asarray(qpos, dtype=float))
+    speed = np.asarray(qvel, dtype=float)
+    if (speed.shape != (self.robot.model.nv,)
+        or not np.isfinite(chart).all() or not np.isfinite(speed).all()):
+      raise ValueError("measured full robot state is not finite or has the wrong width")
     return np.concatenate([chart, speed])
 
   @torch.no_grad()
@@ -671,9 +673,12 @@ class _ActivePolicy:
       trajectory_mask=torch.as_tensor(valid[None], dtype=torch.float32, device=self.device),
     )
     raw = action.detach().float().cpu().numpy()
-    if raw.shape != (1, len(self.joints)) or not np.isfinite(raw).all():
+    expected = ((1, len(self.joints)) if self.action_chunk == 1
+                else (1, self.action_chunk, len(self.joints)))
+    if raw.shape != expected or not np.isfinite(raw).all():
       raise ValueError("policy must return a finite active-joint command")
-    return raw[0]
+    # Live teleop replans at every control tick and executes the nearest goal.
+    return raw[0] if self.action_chunk == 1 else raw[0, 0]
 
   def _chart(self, raw: np.ndarray) -> np.ndarray:
     return raw.astype(float) * self.scale + self.offset
