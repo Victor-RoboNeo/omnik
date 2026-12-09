@@ -158,6 +158,13 @@ def _parser():
   policy.add_argument("--wm-batch-size", type=int, default=1024, help="WM minibatch per rank")
   policy.add_argument("--wm-num-batches", type=int, default=10)
   policy.add_argument("--replay-ratio", type=float, default=16.0)
+  policy.add_argument("--joint-goal-dropout", action="store_true",
+                      help="Keep EEF inputs and gradually remove the entire privileged joint goal")
+  policy.add_argument("--joint-goal-dropout-warmup-steps", type=int, default=20000)
+  policy.add_argument("--joint-goal-dropout-ramp-steps", type=int, default=80000)
+  policy.add_argument("--joint-goal-dropout-max", type=float, default=0.8)
+  policy.add_argument("--task-rewards", action="store_true",
+                      help="Add exact TCP/frame/path bonuses and decoded-goal smoothness reward")
   policy.add_argument("--history-length", type=int, default=1)
   policy.add_argument("--horizon", type=int, default=32)
   policy.add_argument("--num-batches", type=int, default=1)
@@ -699,6 +706,11 @@ def main(argv=None):
           wm_batch_size=args.wm_batch_size,
           wm_num_batches=args.wm_num_batches,
           replay_ratio=args.replay_ratio,
+          joint_goal_dropout=args.joint_goal_dropout,
+          joint_goal_dropout_warmup_steps=args.joint_goal_dropout_warmup_steps,
+          joint_goal_dropout_ramp_steps=args.joint_goal_dropout_ramp_steps,
+          joint_goal_dropout_max=args.joint_goal_dropout_max,
+          task_rewards=args.task_rewards,
           history_length=args.history_length,
           trajectory_length=args.trajectory_length,
           horizon=args.horizon,
@@ -739,6 +751,8 @@ def main(argv=None):
     _report({"output": str(Path(args.output).resolve()), "metadata": metadata(result)})
     return 0
   except (ValueError, RuntimeError, OSError) as error:
+    if os.environ.get("OMNIK_DEBUG_TRACEBACK") == "1":
+      raise
     print(f"{type(error).__name__}: {error}", file=sys.stderr)
     diagnostics = getattr(error, "diagnostics", None)
     if diagnostics is not None:

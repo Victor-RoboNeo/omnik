@@ -35,7 +35,8 @@ from omnik.omni_ik.runner.online_replay import BODY_FIELDS, IKPolicyCollector
 from omnik.omni_ik.policy.evaluation import evaluate_direct_policy, checkpoint_rank
 from omnik.omni_ik.runner import distributed as distributed_training
 from omnik.omni_ik.env.rollout_env import IKTrajectoryWorldModelEnv
-from omnik.omni_ik.runner.sequences import transition_windows
+from omnik.omni_ik.runner.sequences import transition_windows, padded_transition_windows
+from omnik.omni_ik.env.task_rewards import TASK_REWARD_CONFIG
 from omnik.omni_ik.world_model.tokens import _restore_training_state, _save_checkpoint, _training_state
 from omnik.omni_ik.data.trajectory import dataset_trajectory_windows, trajectory_goal
 from omnik.omni_ik.world_model.world_model import _atomic_write, _sha256, load_world_model, split_by_clip
@@ -227,6 +228,77 @@ def _history(data, length):
   return output
 
 
+def joint_goal_dropout_probability(step, *, warmup_steps=20000, ramp_steps=80000,
+                                   max_probability=0.8):
+  """Whole-reference dropout scheduled by completed physical control steps."""
+  if step < 0 or warmup_steps < 0 or ramp_steps < 1:
+    raise ValueError("Dropout step/warmup must be nonnegative and ramp must be positive")
+  if not 0 <= max_probability <= 1:
+    raise ValueError("Maximum joint-goal dropout must be between zero and one")
+  fraction = min(1.0, max(0.0, (step - warmup_steps) / ramp_steps))
+  return float(max_probability * fraction)
+
+
+def _nonfinite_training_diagnostic(rank, step, metrics, learner, batches):
+  """Report the failing tensors without changing training or sanitizing values."""
+  def tensor_stats(value):
+    value = value.detach()
+    finite = torch.isfinite(value)
+    finite_values = value[finite]
+    return {"shape": list(value.shape), "dtype": str(value.dtype),
+            "nonfinite": int((~finite).sum().item()),
+            "min_finite": (float(finite_values.to(torch.float32).min().item())
+                           if finite_values.numel() else None),
+            "max_finite": (float(finite_values.to(torch.float32).max().item())
+                           if finite_values.numel() else None),
+            "max_finite_abs": (float(finite_values.to(torch.float32).abs().max().item())
+                               if finite_values.numel() else None)}
+
+  def summarize(named):
+    bad, maximum, largest = [], None, None
+    for name, value in named:
+      stats = tensor_stats(value)
+      if stats["nonfinite"]:
+        bad.append({"name": name, **stats})
+      magnitude = stats["max_finite_abs"]
+      if magnitude is not None and (maximum is None or magnitude > maximum):
+        maximum, largest = magnitude, name
+    return {"nonfinite_tensors": bad, "max_finite_abs": maximum,
+            "largest_tensor": largest}
+
+  models = {}
+  for name, module in (("actor", learner.actor), ("critic", learner.critic),
+                       ("world_model", learner.wm_env.dynamics)):
+    models[name] = {
+      "parameters": summarize(module.named_parameters()),
+      "gradients": summarize((key, value.grad) for key, value in module.named_parameters()
+                             if value.grad is not None),
+      "buffers": summarize(module.named_buffers()),
+      "normalization": {key: tensor_stats(value)
+                        for key, value in module.named_buffers()
+                        if key.endswith(("_var", "_std", "_mean"))},
+    }
+  def tensor_leaves(batch, prefix=()):
+    for key, value in batch.items():
+      name = prefix + (str(key),)
+      if isinstance(value, torch.Tensor):
+        yield "/".join(name), value
+      elif hasattr(value, "items"):
+        yield from tensor_leaves(value, name)
+
+  inputs = {}
+  for name, batch in batches.items():
+    inputs[name] = {key: tensor_stats(value) for key, value in tensor_leaves(batch)}
+  return {"stage": "nonfinite_training_diagnostic", "rank": rank,
+          "physical_control_step": step,
+          "nonfinite_metrics": {key: value.detach().cpu().tolist()
+                                 for key, value in metrics.items()
+                                 if not bool(torch.isfinite(value).all().item())},
+          "all_metrics": {key: value.detach().cpu().tolist()
+                          for key, value in metrics.items()},
+          "models": models, "inputs": inputs}
+
+
 def train_inverse_policy(
   dataset_path, output, *, world_model, steps=1000, batch_size=2048,
   device="cpu", history_length=1, trajectory_length=5, latent_dim=32,
@@ -234,6 +306,9 @@ def train_inverse_policy(
   horizon=32, num_batches=1, seed=0, force=False, resume=None,
   save_interval=1000, robot_config=None, wm_horizon=8, replay_capacity=1000,
   num_envs=2048, wm_batch_size=1024, wm_num_batches=10, replay_ratio=16.0,
+  joint_goal_dropout=False, joint_goal_dropout_warmup_steps=20000,
+  joint_goal_dropout_ramp_steps=80000, joint_goal_dropout_max=0.8,
+  task_rewards=False,
 ):
   """Original SuperMimic collection/Ratio/WM/actor-critic loop for EEF tasks.
 
@@ -244,6 +319,7 @@ def train_inverse_policy(
   from omnik.learners.wm_learner import WorldModelLearner, WorldModelLearnerCfg
   from importlib import import_module
   reward_module = import_module("omnik.utils.tracking_reward")
+  task_reward_module = import_module("omnik.omni_ik.env.task_rewards")
   if int(os.environ.get("WORLD_SIZE", "1")) > 1 and not torch.distributed.is_initialized():
     if torch.device(device).type == "cuda":
       device = f"cuda:{int(os.environ['LOCAL_RANK'])}"
@@ -273,6 +349,12 @@ def train_inverse_policy(
     raise ValueError("Training steps, batch sizes and save interval must be positive")
   if horizon < 1:
     raise ValueError("Policy horizon must be positive")
+  dropout_config = {
+    "warmup_steps": joint_goal_dropout_warmup_steps,
+    "ramp_steps": joint_goal_dropout_ramp_steps,
+    "max_probability": joint_goal_dropout_max,
+  }
+  joint_goal_dropout_probability(0, **dropout_config)
   wm_horizon = min(8, horizon + 1) if wm_horizon is None else int(wm_horizon)
   if not 2 <= wm_horizon <= horizon + 1:
     raise ValueError("WM horizon must contain between 2 and horizon+1 states")
@@ -314,11 +396,23 @@ def train_inverse_policy(
     "training_execution": "learned_world_model_imagined_rollout",
     **_condition_signature(info),
   }
+  if joint_goal_dropout:
+    spec.update(
+      joint_goal_dropout=True,
+      input_kind="eef_trajectory_robot_history_and_optional_reference_joint_goal",
+      joint_goal_layout="next_reference_joint_position_and_velocity,availability_mask",
+      joint_goal_missing="zero_after_normalization_with_explicit_mask",
+      latent_bc_weight=0.0,
+    )
   torch.manual_seed(seed)
   rng = np.random.default_rng(seed + 1000003 * rank)
   train, heldout, split = split_by_clip(data["clip_id"], seed=seed)
-  train_windows = transition_windows(data, train, horizon + 1)
-  heldout_windows = transition_windows(data, heldout, horizon + 1)
+  if task_rewards:
+    train_windows, train_valid, train_clip_end = padded_transition_windows(data, train, horizon + 1)
+    heldout_windows, heldout_valid, heldout_clip_end = padded_transition_windows(data, heldout, horizon + 1)
+  else:
+    train_windows = transition_windows(data, train, horizon + 1)
+    heldout_windows = transition_windows(data, heldout, horizon + 1)
   tensors = {key: torch.as_tensor(data[key], dtype=torch.float32, device=device)
              for key in ["state", "next_state"]}
   trajectories, trajectory_masks = dataset_trajectory_windows(data, trajectory_length)
@@ -330,14 +424,22 @@ def train_inverse_policy(
   executor = JointGoalExecutor.from_model_spec(wm_spec).to(device)
   kinematics = DifferentiableKinematics(info["kinematics"]).to(device)
   env = IKTrajectoryWorldModelEnv(dynamics, representation, kinematics,
-                                  history_length=history_length, executor=executor)
+                                  history_length=history_length, executor=executor,
+                                  joint_goal_dropout=joint_goal_dropout,
+                                  task_rewards=task_rewards)
+  critic_input_dim = 7 * nv + 4 if task_rewards else 4 * nv
   critic_spec = {
-    "input_kind": "robot_state_and_motion_goal", "input_dim": 4 * nv,
+    "input_kind": "robot_state_and_motion_goal", "input_dim": critic_input_dim,
     "hidden_dims": [256, 128], "output_dim": 1,
     "observation_layout": "current_robot_state,next_reference_robot_state",
     "terminal_goal": "next_reference_robot_state",
   }
-  critic = build_mlp(4 * nv, (256, 128), output_dim=1).to(device)
+  if task_rewards:
+    critic_spec.update(
+      input_kind="robot_state_motion_goal_and_reward_context",
+      observation_layout="current_state,next_reference_state,previous_3_decoded_goals,prefix_pass,prefix_complete,remaining_fraction,goal_history_fraction",
+    )
+  critic = build_mlp(critic_input_dim, (256, 128), output_dim=1).to(device)
   cfg = ActorCriticPolicyLearnerCfg(lr=lr, batch_size=batch_size,
                                    horizon=horizon, num_batches=num_batches)
   learner = ActorCriticPolicyLearner(policy, critic, env, cfg, device=device)
@@ -366,18 +468,49 @@ def train_inverse_policy(
                  for source, candidate, frame in timeline_keys]
   timeline = torch.as_tensor(timeline_rows, dtype=torch.long, device=device)
   following = torch.as_tensor(next_frames, dtype=torch.long, device=device)
+  collector_path_options = {}
+  if task_rewards:
+    train_valid_tensor = torch.as_tensor(train_valid, dtype=torch.bool, device=device)
+    train_clip_end_tensor = torch.as_tensor(train_clip_end, dtype=torch.bool, device=device)
+    groups = {}
+    for frame, (source, candidate, _) in enumerate(timeline_keys):
+      groups.setdefault((source, candidate), []).append(frame)
+    starts = np.zeros(len(timeline_rows), dtype=bool)
+    remaining = np.zeros(len(timeline_rows), dtype=np.int64)
+    totals = np.zeros(len(timeline_rows), dtype=np.int64)
+    start_frames = np.zeros(len(timeline_rows), dtype=np.int64)
+    for frames in groups.values():
+      first_frame = frames[0]
+      indices = np.asarray(data["transition_index"])[timeline_rows[frames]]
+      if not np.array_equal(indices, np.arange(len(frames))):
+        raise ValueError("Task path rewards require complete, contiguous source paths starting at transition zero")
+      encoded = np.asarray(data["eef_target"])[timeline_rows[frames]].reshape(len(frames), -1, 11)
+      starts[first_frame] = bool((encoded[..., 9:11] > 0).any())
+      remaining[frames] = np.arange(len(frames), 0, -1)
+      totals[frames] = len(frames)
+      start_frames[frames] = first_frame
+    collector_path_options = {
+      "path_starts": torch.as_tensor(starts, device=device),
+      "episode_remaining_steps": torch.as_tensor(remaining, device=device),
+      "episode_total_steps": torch.as_tensor(totals, device=device),
+      "episode_start_frames": torch.as_tensor(start_frames, device=device),
+    }
   torch.manual_seed(seed + 1000003 * rank)
   collector = IKPolicyCollector(policy, executor, kinematics, tensors, histories,
     train_window_tensor, reference_bodies, timeline=timeline, following=following,
     body_state=env._body_state,
     num_envs=num_envs, buffer_size=replay_capacity,
-    dt=representation.dt, action_noise=cfg.noise, termination_softness=env.termination_softness)
+    dt=representation.dt, action_noise=cfg.noise, termination_softness=env.termination_softness,
+    joint_goal_dropout=joint_goal_dropout, task_rewards=task_rewards,
+    **collector_path_options)
   replay = collector.replay
   optimizers = [*learner.actor_optimizers, *learner.critic_optimizers, *wm_learner.optimizers]
   reward_path = Path(reward_module.__file__)
   provenance = {"dataset_sha256": _sha256(dataset_path),
                 "world_model_sha256": _sha256(world_model),
                 "reward_sha256": _sha256(reward_path)}
+  if task_rewards:
+    provenance["task_reward_sha256"] = _sha256(task_reward_module.__file__)
   training_config = {
     "learner": asdict(cfg), "learner_type": "ActorCriticPolicyLearner",
     "critic": critic_spec, "world_model_learner": asdict(wm_cfg),
@@ -398,6 +531,24 @@ def train_inverse_policy(
     "evaluation": {"position_tolerance_m": 0.02, "orientation_tolerance_deg": 3.0,
                    "input": "eef_only", "split": "complete_heldout_source_paths"},
   }
+  if task_rewards:
+    training_config.update(
+      task_rewards=dict(TASK_REWARD_CONFIG),
+      actor_start_sampling="online_replay_frames_with_masked_terminal_padding",
+      reset_timeline="return_sampler_selected_complete_path_start",
+      complete_path_prefix="actual_collected_execution_no_reference_prefix_substitution",
+    )
+  if joint_goal_dropout:
+    training_config.update(
+      collection_slot_mix={"trajectory": 1.0},
+      motion_branch_privileged_training_only=False,
+      joint_goal_dropout={
+        **dropout_config, "unit": "physical_control_step",
+        "granularity": "entire_reference_joint_goal_per_collection_episode_and_bptt_rollout",
+        "eef_always_present": True, "measured_state_always_present": True,
+        "evaluation_reference_joint_goal": None,
+      },
+    )
   start_step, wm_update_steps, learner_updates = 0, 0, 0
   best_state = {"step": None, "rank": None, "metrics": None}
   if resume is not None:
@@ -420,10 +571,17 @@ def train_inverse_policy(
     start_step = _restore_training_state(local_checkpoint, optimizers, rng)
     if steps < start_step:
       raise ValueError("--steps is the total target and is below the resumed step")
+  if joint_goal_dropout:
+    # Resumption rebuilds collection episodes. Start them at the restored
+    # curriculum stage rather than briefly reverting to fully visible goals.
+    collector.set_joint_goal_dropout_probability(
+      joint_goal_dropout_probability(start_step, **dropout_config))
+    collector.joint_goal_mask = collector.sample_joint_goal_mask(num_envs)
 
   def start_batch(windows, count, *, online=None):
     if online is None:
-      rows = torch.as_tensor(windows[rng.choice(len(windows), size=count, replace=True)],
+      choices = rng.choice(len(windows), size=count, replace=True)
+      rows = torch.as_tensor(windows[choices],
                              dtype=torch.long, device=device)
       first = rows[:, 0]
       state, history = tensors["state"][first], histories[first]
@@ -436,13 +594,40 @@ def train_inverse_policy(
     masks = tensors["trajectory_mask"][rows]
     bodies = torch.cat([reference_bodies["state"][first][:, None],
                         reference_bodies["next_state"][rows]], dim=1)
-    return TensorDict({
+    start = TensorDict({
       "state": state, "history": history,
       "reference_state": torch.cat([tensors["state"][first, None], tensors["next_state"][rows]], dim=1),
       "reference_bodies": bodies,
       "trajectory": tensors["trajectory"][rows], "trajectory_mask": masks,
       "prev_action": previous,
     }, batch_size=[count], device=device)
+    if joint_goal_dropout:
+      start["joint_goal_mask"] = (state.new_zeros((count, 1)) if online is None
+                                  else frame["joint_goal_mask"])
+    if task_rewards:
+      if online is None:
+        valid = train_valid if windows is train_windows else heldout_valid
+        ends = train_clip_end if windows is train_windows else heldout_clip_end
+        start["transition_valid"] = torch.as_tensor(valid[choices], dtype=torch.bool, device=device)
+        start["clip_end"] = torch.as_tensor(ends[choices], dtype=torch.bool, device=device)
+        start["prefix_all_pass"] = torch.ones(count, dtype=torch.bool, device=device)
+        # Artificial mid-path starts have no actual executed prefix to certify.
+        start["prefix_complete"] = torch.zeros(count, dtype=torch.bool, device=device)
+        start["prefix_first_failure"] = torch.full((count,), -1, dtype=torch.long, device=device)
+        start["prev_goal_positions"] = state.new_zeros((count, 3, nv))
+        start["goal_history_count"] = torch.zeros(count, dtype=torch.long, device=device)
+        available_steps = start["transition_valid"].sum(-1)
+        start["episode_remaining_steps"] = available_steps
+        start["episode_total_steps"] = available_steps
+      else:
+        window_indices = collector.actor_window_by_frame[frame["motion_time"]]
+        start["transition_valid"] = train_valid_tensor[window_indices]
+        start["clip_end"] = train_clip_end_tensor[window_indices]
+        for key in ("prefix_all_pass", "prefix_complete", "prefix_first_failure",
+                    "prev_goal_positions", "goal_history_count",
+                    "episode_remaining_steps", "episode_total_steps"):
+          start[key] = frame[key]
+    return start
 
   @torch.no_grad()
   def refresh_normalization(fresh):
@@ -494,6 +679,9 @@ def train_inverse_policy(
                "physical_control_step": completed_step, "step_unit": "physical_control_step",
                "elapsed_s": time.monotonic() - started,
                "replay_transitions": replay.num_transitions * num_envs}
+    if joint_goal_dropout:
+      metrics["joint_goal_dropout_probability"] = joint_goal_dropout_probability(
+        completed_step, **dropout_config)
     checkpoint = {
       "format": "omniik-trajectory-joint-goal-policy-v2", "spec": spec,
       "state_dict": cpu_state(policy), "critic_spec": critic_spec,
@@ -547,7 +735,15 @@ def train_inverse_policy(
       "learner_events_per_control_step": should_train._ratio, "compilation": compilation,
       "step_unit": "physical_control_step", "start_step": start_step,
       "learner_updates": learner_updates, "target_steps": steps, "device": str(device)}), flush=True)
+    if joint_goal_dropout:
+      print(json.dumps({"stage": "joint_goal_dropout_config", **training_config["joint_goal_dropout"]}),
+            flush=True)
+    if task_rewards:
+      print(json.dumps({"stage": "task_reward_config", **TASK_REWARD_CONFIG}), flush=True)
   for step in range(start_step, steps):
+    if joint_goal_dropout:
+      collector.set_joint_goal_dropout_probability(
+        joint_goal_dropout_probability(step, **dropout_config))
     fresh = collector.step()
     refresh_normalization(fresh)
     for _ in range(should_train(step)):
@@ -573,10 +769,25 @@ def train_inverse_policy(
       final_update = learner.update(actor_starts)
       learner_updates += 1
       final_update = {**final_update, **{f"WM/{key}": value for key, value in wm_stats.items()}}
+      if task_rewards:
+        final_update.update({f"Collection/task_{key}": value.detach()
+                             for key, value in fresh["task_reward_stats"].items()})
       finite = torch.stack([torch.isfinite(value).all() for value in final_update.values()]).all().int()
       if world_size > 1:
         torch.distributed.all_reduce(finite, op=torch.distributed.ReduceOp.MIN)
       if not finite.item():
+        print(json.dumps({"stage": "nonfinite_metrics", "rank": rank,
+          "physical_control_step": step + 1,
+          "metrics": {key: value.detach().cpu().tolist()
+                      for key, value in final_update.items()
+                      if not bool(torch.isfinite(value).all().item())}}), flush=True)
+        diagnostic_batches = {"fresh": fresh}
+        diagnostic_batches.update({f"actor_start_{index}": value
+                                   for index, value in enumerate(actor_starts)})
+        diagnostic_batches.update({f"wm_batch_{index}": value
+                                   for index, value in enumerate(wm_batches)})
+        print(json.dumps(_nonfinite_training_diagnostic(
+          rank, step + 1, final_update, learner, diagnostic_batches)), flush=True)
         raise FloatingPointError("Nonfinite learner metrics on at least one rank")
       final_update = distributed_training.mean_stats(final_update)
     if ((step + 1) % save_interval == 0 or step + 1 == steps
@@ -593,25 +804,34 @@ def train_inverse_policy(
         "physical_control_step": step + 1, "learner_updates": learner_updates,
         "wm_update_steps": wm_update_steps, "elapsed_s": time.monotonic() - started,
         "step_unit": "physical_control_step", "target_steps": steps,
+        **({"joint_goal_dropout_probability": joint_goal_dropout_probability(
+          step + 1, **dropout_config)} if joint_goal_dropout else {}),
         "final_update": {key: float(value) for key, value in final_update.items()}}), flush=True)
   final_training_state = _training_state(steps, rng)
   policy.eval()
-  policy.actor.set_slot_mix({"motion": 0.0, "trajectory": 1.0})
+  policy.actor.set_slot_mix({"trajectory": 1.0} if joint_goal_dropout
+                            else {"motion": 0.0, "trajectory": 1.0})
 
   def evaluate(windows):
     if not len(windows):
       return None
     with torch.no_grad():
       obs = env.reset(start_batch(windows, min(batch_size, len(windows))))
-      rewards, positions, velocities = [], [], []
+      rewards, positions, velocities, valid_frames = [], [], [], []
       for frame in range(horizon):
+        valid = (env.transition_valid[:, frame] & ~env.episode_finished
+                 if task_rewards else torch.ones(obs.batch_size[0], dtype=torch.bool, device=device))
         obs, reward, _ = env.step(policy(obs))
         error = env.rep_state - env.reference_state[:, frame + 1]
-        rewards.append(reward); positions.append(error[:, :nv].square()); velocities.append(error[:, nv:].square())
+        rewards.append(reward)
+        positions.append(torch.where(valid[:, None], error[:, :nv].square(), 0))
+        velocities.append(torch.where(valid[:, None], error[:, nv:].square(), 0))
+        valid_frames.append(valid)
+      valid_count = torch.stack(valid_frames).sum().clamp(min=1)
       return {"return": float(torch.stack(rewards).sum(0).mean()),
-              "reward_per_second": float(torch.stack(rewards).mean() / representation.dt),
-              "position_rmse": float(torch.stack(positions).mean().sqrt()),
-              "velocity_rmse": float(torch.stack(velocities).mean().sqrt())}
+              "reward_per_second": float(torch.stack(rewards).sum() / valid_count / representation.dt),
+              "position_rmse": float((torch.stack(positions).sum() / (valid_count * nv)).sqrt()),
+              "velocity_rmse": float((torch.stack(velocities).sum() / (valid_count * nv)).sqrt())}
 
   metrics = {
     "backend": "omnik.models.MultiEncoderAE",
@@ -626,8 +846,10 @@ def train_inverse_policy(
     "world_model_frozen": False, "world_model_frozen_during_actor_update": True,
     "execution": spec["training_execution"], "split": split,
     "command_semantics": spec["command_semantics"], "input_kind": spec["input_kind"],
-    "trajectory_length": trajectory_length, "joint_answer_context": False,
+    "trajectory_length": trajectory_length, "joint_answer_context": bool(joint_goal_dropout),
   }
+  if joint_goal_dropout:
+    metrics["evaluation_joint_answer_context"] = False
   return save_checkpoint(steps, metrics, final_training_state)
 
 def load_inverse_policy(path, *, device="cpu"):

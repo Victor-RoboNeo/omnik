@@ -15,6 +15,7 @@ build/
 test/
 datasets/
 checkpoints/
+output/
 outputs/
 develop-eggs/
 dist/

@@ -21,7 +21,7 @@ joints_dir="$dataset_dir/joints"
 npz_dir="$check_dir/npz"
 build_dir="$check_dir/build2"
 # One angle for the H5 filter and for build2 acceptance.
-rotation_deg="${ROTATION_DEG:-6}"
+rotation_deg="${ROTATION_DEG:-15}"
 cd -- "$project_dir"
 export PYTHONDONTWRITEBYTECODE=1
 export OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-1}"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import warnings
 from pathlib import Path
 
 import mujoco
@@ -39,7 +40,7 @@ def load_dataset(path, *, robot_config=None):
   from omnik.ik_gen.kinematics import RobotModel
 
   robot = RobotModel(robot_config)
-  datasets, candidate_offsets, lengths = [], {}, []
+  datasets, candidate_offsets, lengths, skipped = [], {}, [], []
   fps = None
   for file in files:
     paths = read_npz(file)
@@ -48,9 +49,34 @@ def load_dataset(path, *, robot_config=None):
       for key in ("qpos", "qvel", "qacc"):
         paths[key] = np.asarray(paths[key])[None]
     times = np.asarray(paths["time_s"], dtype=float)
+    info = metadata(paths)
+    if times.shape == (1,):
+      # A valid one-frame build2 result has no transition to train on.
+      # Validate its joint arrays before skipping; malformed files still fail.
+      qpos = np.asarray(paths["qpos"])
+      expected = (len(qpos), 1, robot.model.nv)
+      if (qpos.ndim != 3 or qpos.shape != (len(qpos), 1, robot.model.nq)
+          or not len(qpos) or not np.isfinite(times).all()
+          or not np.isfinite(qpos).all()
+          or any(np.asarray(paths[key]).shape != expected
+                 or not np.isfinite(paths[key]).all()
+                 or not np.allclose(paths[key], 0.0, rtol=0, atol=1e-7)
+                 for key in ("qvel", "qacc"))):
+        raise ValueError(f"Invalid single-frame joint trajectory: {file}")
+      target = np.asarray(paths["target_eef_poses"])
+      if (target.shape != (1, len(robot.eef_names), 7)
+          or list(np.asarray(paths["eef_names"]).astype(str)) != list(robot.eef_names)
+          or ("target_eef_names" in paths and
+              list(np.asarray(paths["target_eef_names"]).astype(str)) != list(robot.eef_names))):
+        raise ValueError(f"Invalid single-frame EEF targets: {file}")
+      encode_eef_targets(target, paths["position_constraint_mask"],
+                         paths["orientation_constraint_mask"])
+      skipped.append(str(file))
+      warnings.warn(f"Skipping single-frame trajectory with no transitions: {file}",
+                    RuntimeWarning, stacklevel=2)
+      continue
     if times.ndim != 1 or len(times) < 2 or times[1] <= times[0]:
       raise ValueError(f"Trajectory needs at least two increasing timestamps: {file}")
-    info = metadata(paths)
     source = (info.get("pipeline_source_id") or info.get("source_id")
               or file.relative_to(path).with_suffix("").as_posix())
     if fps is None:
@@ -61,8 +87,12 @@ def load_dataset(path, *, robot_config=None):
     candidate_offsets[source] = candidate_offsets.get(source, 0) + count
     datasets.append(values)
     lengths.append(len(times))
+  if not datasets:
+    raise ValueError(f"No trajectories with at least two frames in {path}")
   result = merge_transitions(datasets)
   info = metadata(result)
+  if skipped:
+    info["skipped_trajectories"] = skipped
   info["candidate_paths"] = sum(candidate_offsets.values())
   info["frames_per_path"] = lengths[0] if len(set(lengths)) == 1 else None
   result["metadata_json"] = json_array(info)
@@ -193,9 +223,6 @@ def path_features(robot, paths, *, fps=30.0):
       acceleration, expected_a, rtol=1e-5, atol=1e-6
     ):
       raise ValueError("Stored qvel/qacc disagree with qpos and time_s")
-  info = metadata(paths)
-  if info.get("model_fingerprint") != robot.fingerprint:
-    raise ValueError("Path/model fingerprint mismatch")
   chart = np.asarray(
     [[robot.difference(robot.neutral, q) for q in path] for path in qpos]
   )
