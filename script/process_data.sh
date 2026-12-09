@@ -2,9 +2,11 @@
 # Usage: bash script/process_data.sh DATASET_DIR [ROBOT_JSON]
 # DATASET_DIR contains *.h5, or contains a data_h5/ folder.
 # Optional environment settings: PYTHON, THRESHOLD_CM, CHECK_ROTATION_DEG,
-# SPLIT_CM, SPLIT_DEG, ATTEMPTS_PER_FRAME, CANDIDATES, NODES.
-# Trans splits each relative step for the 60 Hz stage. build2 solves at
-# 30 Hz, so its acceptance tolerance is that split limit doubled, plus 1 degree.
+# SPLIT_CM, SPLIT_DEG, SEARCH_CM, SEARCH_DEG, ATTEMPTS_PER_FRAME, CANDIDATES, NODES.
+# Trans splits each relative step for the 60 Hz stage. A 30 Hz frame stacks
+# two of those pieces, so its commanded delta stays within twice the split,
+# plus 1 degree. build2 searches only 1 cm / 2 degrees around that true delta
+# and keeps the trajectory with the smallest tracking error.
 set -euo pipefail
 
 if [[ $# -lt 1 || $# -gt 2 ]]; then
@@ -23,17 +25,21 @@ npz_dir="$check_dir/npz"
 build_dir="$check_dir/build2"
 # Check only reports raw H5 jumps. It does not edit them.
 check_rotation_deg="${CHECK_ROTATION_DEG:-6}"
-# 60 Hz pieces are one trans step. 30 Hz stacks two of them, so the solver
-# tolerance is double the split, with one extra degree of orientation.
+# 60 Hz pieces are one trans step. Two pieces fit in one 30 Hz frame, so the
+# commanded delta is at most twice the split, with one extra degree.
 split_hz=60
 solve_hz=30
 split_cm="${SPLIT_CM:-2}"
 split_deg="${SPLIT_DEG:-3}"
-tolerance_scale="$(awk -v split_hz="$split_hz" -v solve_hz="$solve_hz" 'BEGIN { printf "%.6f", split_hz / solve_hz }')"
-position_tolerance="$(awk -v cm="$split_cm" -v scale="$tolerance_scale" 'BEGIN { printf "%.6f", scale * cm / 100 }')"
-orientation_deg="$(awk -v deg="$split_deg" -v scale="$tolerance_scale" 'BEGIN { printf "%.6f", scale * deg + 1 }')"
-position_cm="$(awk -v metres="$position_tolerance" 'BEGIN { printf "%.6g", metres * 100 }')"
-orientation_label="$(awk -v deg="$orientation_deg" 'BEGIN { printf "%.6g", deg }')"
+frame_scale="$(awk -v split_hz="$split_hz" -v solve_hz="$solve_hz" 'BEGIN { printf "%.6f", split_hz / solve_hz }')"
+frame_delta_cm="$(awk -v cm="$split_cm" -v scale="$frame_scale" 'BEGIN { printf "%.6g", scale * cm }')"
+frame_delta_deg="$(awk -v deg="$split_deg" -v scale="$frame_scale" 'BEGIN { printf "%.6g", scale * deg + 1 }')"
+# Nearby search and the largest miss that may still be kept. The exact target
+# is tried first; a kept path is the one with the smallest tracking error.
+search_cm="${SEARCH_CM:-1}"
+search_deg="${SEARCH_DEG:-2}"
+position_tolerance="$(awk -v cm="$search_cm" 'BEGIN { printf "%.6f", cm / 100 }')"
+orientation_deg="$(awk -v deg="$search_deg" 'BEGIN { printf "%.6f", deg }')"
 cd -- "$project_dir"
 export PYTHONDONTWRITEBYTECODE=1
 export OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-1}"
@@ -96,7 +102,7 @@ if [[ ${#converted[@]} -eq 0 || $trans_status -ne 0 && $trans_status -ne 2 ]]; t
   exit 2
 fi
 
-echo "[3/3] Build2: ${solve_hz} Hz, ${position_cm} cm / ${orientation_label} degrees"
+echo "[3/3] Build2: ${solve_hz} Hz, frame delta <= ${frame_delta_cm} cm / ${frame_delta_deg} degrees, search ${search_cm} cm / ${search_deg} degrees"
 build_status=0
 # ik_gen trans already applies the Pico-to-tool basis transform.
 # Use robot here to avoid applying that transform a second time.
@@ -105,11 +111,12 @@ build_status=0
 "$python_bin" -m omnik.omni_ik build2 \
   --robot "$robot_config" --input "$npz_dir" --input-basis robot \
   --output "$build_dir" --fps "$solve_hz" \
-  --attempts-per-frame "${ATTEMPTS_PER_FRAME:-4}" \
-  --candidates "${CANDIDATES:-4}" --top-k 2 --beam-width 32 \
+  --attempts-per-frame "${ATTEMPTS_PER_FRAME:-8}" \
+  --candidates "${CANDIDATES:-8}" --top-k 4 --beam-width 32 \
   --position-tolerance "$position_tolerance" \
   --orientation-tolerance-deg "$orientation_deg" \
-  --orientation-radius-deg "$(awk -v limit="$orientation_deg" 'BEGIN { r = 1.5; if (r > limit + 0) r = limit + 0; printf "%.6f", r }')" \
+  --position-radius "$position_tolerance" \
+  --orientation-radius-deg "$orientation_deg" \
   --nodes "${NODES:-16}" --seed 0 > "$check_dir/build2_run.json" || build_status=$?
 "$python_bin" - "$build_dir/summary.json" "$joints_dir" "$check_dir/build2_run.json" <<'PY'
 import json

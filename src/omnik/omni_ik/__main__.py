@@ -29,9 +29,11 @@ def _report(value):
 def _parser():
   parser = argparse.ArgumentParser(description=__doc__)
   commands = parser.add_subparsers(dest="command", required=True)
+  from omnik.omni_ik.data.goal_cli import add_parser as add_goal_parser
   from omnik.omni_ik.data.roto_cli import add_parser as add_roto_parser
 
   add_roto_parser(commands)
+  add_goal_parser(commands)
   smooth = commands.add_parser(
     "smooth", help="Fill long EEF sampling gaps using the native modal time interval"
   )
@@ -537,6 +539,10 @@ def main(argv=None):
       return 0
     if args.command == "build2":
       return _run_build2(args)
+    if args.command in {"build_goal", "build-goal"}:
+      from omnik.omni_ik.data.goal_cli import run as run_goal
+
+      return run_goal(args)
     if args.command == "check-data":
       from omnik.omni_ik.data.check_data import check_data
 

@@ -599,7 +599,15 @@ def train_inverse_policy(
     checkpoint = torch.load(Path(resume).expanduser(), map_location=device, weights_only=True)
     if checkpoint["spec"] != spec or checkpoint["provenance"] != provenance:
       raise ValueError("Resume checkpoint robot, data, reward or initial WM differs")
-    if checkpoint["training_config"] != training_config:
+    resume_config = dict(training_config)
+    if joint_goal_dropout:
+      # The curriculum may change on resume; every other setting stays exact.
+      previous_dropout = checkpoint["training_config"]["joint_goal_dropout"]
+      resume_config["joint_goal_dropout"] = {
+        **training_config["joint_goal_dropout"],
+        **{key: previous_dropout[key] for key in dropout_config},
+      }
+    if checkpoint["training_config"] != resume_config:
       raise ValueError("Resume training configuration differs")
     policy.load_state_dict(checkpoint["state_dict"], strict=True)
     critic.load_state_dict(checkpoint["critic_state_dict"], strict=True)
@@ -615,6 +623,12 @@ def train_inverse_policy(
     start_step = _restore_training_state(local_checkpoint, optimizers, rng)
     if steps < start_step:
       raise ValueError("--steps is the total target and is below the resumed step")
+    if joint_goal_dropout and rank == 0:
+      previous_schedule = {key: previous_dropout[key] for key in dropout_config}
+      if previous_schedule != dropout_config:
+        print(json.dumps({"stage": "joint_goal_dropout_resume", "start_step": start_step,
+          "previous_schedule": previous_schedule, "new_schedule": dropout_config,
+          "unit": "physical_control_step"}), flush=True)
   if joint_goal_dropout:
     # Resumption rebuilds collection episodes. Start them at the restored
     # curriculum stage rather than briefly reverting to fully visible goals.

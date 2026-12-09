@@ -511,6 +511,8 @@ def build2(robot, trajectory, *, candidates=16, top_k=8, beam_width=64,
       pose_mode="absolute", coordinate_frame="world", position_unit="m",
       input_basis_transform=info.get("input_basis_transform"),
       exhaustive_ik_solutions=False, dynamic_balance_certified=False,
+      continuous_collision_certified=info.get("continuous_collision_certified", False),
+      collision_edge_validation=info.get("collision_edge_validation"),
     )),
   )
   return result, atlas

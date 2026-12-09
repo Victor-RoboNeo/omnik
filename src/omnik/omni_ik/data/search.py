@@ -927,6 +927,7 @@ def search_trajectories(
     fps=np.asarray(1 / dt if uniform else np.nan),
     model_fingerprint=np.asarray(robot.fingerprint),
   )
+  checked_metadata = [json.loads(str(path["metadata_json"].item())) for path in verified]
   metadata = dict(
     format="omniik-finite-trajectory-search-v1",
     model_fingerprint=robot.fingerprint,
@@ -950,7 +951,9 @@ def search_trajectories(
     finite_candidates_only=True,
     exhaustive_ik_solutions=False,
     global_optimum_certified=False,
-    continuous_collision_certified=False,
+    continuous_collision_certified=all(
+      entry.get("continuous_collision_certified", False) for entry in checked_metadata),
+    collision_edge_validation=checked_metadata[0].get("collision_edge_validation"),
     dynamic_balance_certified=False,
     final_validator="omnik.ik_gen.trajectory.complete_trajectory",
     edge_interior_samples=edge_substeps,
