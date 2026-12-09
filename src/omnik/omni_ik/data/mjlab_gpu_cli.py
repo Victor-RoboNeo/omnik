@@ -91,8 +91,8 @@ def add_parser(commands):
   )
   parser.add_argument("--ik-iterations", type=int, default=80)
   parser.add_argument("--retrieval-count", type=int, default=16)
-  parser.add_argument("--position-radius", type=float, default=0.001)
-  parser.add_argument("--orientation-radius-deg", type=float, default=0.2)
+  parser.add_argument("--position-radius", type=float, default=0.003)
+  parser.add_argument("--orientation-radius-deg", type=float, default=0.5)
   parser.add_argument(
     "--position-tolerance",
     type=float,
@@ -149,12 +149,12 @@ def add_parser(commands):
   )
   parser.add_argument("--device", default="cuda:0", help="CUDA device inside the current allocation")
   parser.add_argument("--gpu-batch-size", type=int, default=256, help="Maximum simultaneous IK seeds; oversized frame budgets are chunked")
-  parser.add_argument("--damping", type=float, default=0.02, help="DLS damping; adds damping squared to the normal-equation diagonal")
-  parser.add_argument("--temporal-weight", type=float, default=1e-5)
+  parser.add_argument("--damping", type=float, default=float(np.sqrt(.05)), help="DLS damping on tolerance-normalized residuals; default adds 0.05 to the normal diagonal, matching CPU refine")
+  parser.add_argument("--temporal-weight", type=float, default=0., help="Optional previous-frame penalty on normalized residuals; default 0 matches CPU refine")
   parser.add_argument("--temporal-joint-weights", type=float, nargs="+", help="Nonnegative scalar or vector in active-joint order; increase waist entries to penalize waist motion")
-  parser.add_argument("--ik-max-dq", type=float, default=0.2, help="Per-iteration coordinate step cap; full-frame velocity bounds are separate")
-  parser.add_argument("--ik-position-weight", type=float, default=1.0, help="Position diagonal entry of W")
-  parser.add_argument("--ik-orientation-weight", type=float, default=0.3, help="Orientation diagonal entry of W")
+  parser.add_argument("--ik-max-dq", type=float, default=0.12, help="Maximum coordinate step through proportional whole-vector scaling; full-frame velocity bounds are separate")
+  parser.add_argument("--ik-position-weight", type=float, default=1.0, help="Position diagonal entry of W after tolerance normalization")
+  parser.add_argument("--ik-orientation-weight", type=float, default=1.0, help="Orientation diagonal entry of W after tolerance normalization")
   parser.add_argument("--cuda-graph", action=argparse.BooleanOptionalAction, default=True, help="Capture fixed IK iterations and replay; disable for debugging")
   parser.add_argument("--active-joints", nargs="+", help="Explicit replacement scalar active-joint list for this command only; requested locked joints are unlocked in memory, config file is unchanged")
   parser.add_argument("--seed", type=int, default=0)

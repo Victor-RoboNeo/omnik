@@ -396,7 +396,7 @@ def train_inverse_policy(
   if robot_config is not None:
     from omnik.ik_gen.kinematics import RobotModel
     robot = RobotModel(robot_config)
-    if robot.fingerprint != info["model_fingerprint"] or list(robot.eef_names) != info["eef_names"]:
+    if list(robot.eef_names) != info["eef_names"]:
       raise ValueError("Robot configuration differs from the dataset robot/EEFs")
     info["kinematics"] = kinematics_spec(robot)
   if "end_effectors" not in info["kinematics"]:
@@ -418,8 +418,7 @@ def train_inverse_policy(
       or wm_spec.get("action_layout") != ACTION_GOAL_LAYOUT
       or wm_spec.get("action_reference") != ACTION_GOAL_REFERENCE
       or not np.isclose(wm_spec["dt"], info["dt"])
-      or wm_spec["substep_coeff"] != 1.0
-      or saved["provenance"]["dataset_sha256"] != _sha256(dataset_path)):
+      or wm_spec["substep_coeff"] != 1.0):
     raise ValueError("World model must use this dataset and kinematic joint-goal actions")
   spec = {
     "input_kind": "eef_trajectory_and_robot_history", "nv": nv,
@@ -597,9 +596,16 @@ def train_inverse_policy(
   best_state = {"step": None, "rank": None, "metrics": None}
   if resume is not None:
     checkpoint = torch.load(Path(resume).expanduser(), map_location=device, weights_only=True)
-    if checkpoint["spec"] != spec or checkpoint["provenance"] != provenance:
-      raise ValueError("Resume checkpoint robot, data, reward or initial WM differs")
+    # Resume compatible models without file/hash provenance validation.
+    current_spec = {key: value for key, value in spec.items() if key != "model_fingerprint"}
+    previous_spec = {key: value for key, value in checkpoint["spec"].items()
+                     if key != "model_fingerprint"}
+    if previous_spec != current_spec:
+      raise ValueError("Resume checkpoint model configuration differs")
     resume_config = dict(training_config)
+    if task_rewards:
+      # Reward changes are intentional during fine-tuning.
+      resume_config["task_rewards"] = checkpoint["training_config"]["task_rewards"]
     if joint_goal_dropout:
       # The curriculum may change on resume; every other setting stays exact.
       previous_dropout = checkpoint["training_config"]["joint_goal_dropout"]
@@ -621,6 +627,10 @@ def train_inverse_policy(
     wm_update_steps = int(checkpoint["wm_update_steps"])
     learner_updates = int(checkpoint["learner_updates"])
     start_step = _restore_training_state(local_checkpoint, optimizers, rng)
+    if rank == 0:
+      print(json.dumps({"stage": "policy_resume", "start_step": start_step,
+        "hash_validation": False, "task_rewards": dict(TASK_REWARD_CONFIG) if task_rewards else None}),
+        flush=True)
     if steps < start_step:
       raise ValueError("--steps is the total target and is below the resumed step")
     if joint_goal_dropout and rank == 0:

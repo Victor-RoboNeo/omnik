@@ -203,7 +203,7 @@ class ActorCriticPolicyLearner(BpttPolicyLearner):
       # largest tensor, leaving that tensor in a following bucket.
       sizes = [parameter.numel() * parameter.element_size() for parameter in self._critic_params]
       largest = max(sizes) if sizes else 1
-      bucket_cap_mb = max(sum(sizes) - largest, 1) / (1024 * 1024)
+      bucket_cap_mb = max(sum(sizes) - largest, dist._DEFAULT_FIRST_BUCKET_BYTES) / (1024 * 1024)
       self._critic_train = torch.nn.parallel.DistributedDataParallel(
         critic,
         device_ids=[torch.cuda.current_device()],

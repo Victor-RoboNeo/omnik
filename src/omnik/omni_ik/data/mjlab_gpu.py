@@ -49,8 +49,8 @@ def build_mjlab_gpu(
   attempts_per_frame=64,
   passes=2,
   ik_iterations=80,
-  position_radius=0.001,
-  orientation_radius=np.deg2rad(0.2),
+  position_radius=0.003,
+  orientation_radius=np.deg2rad(0.5),
   position_tolerance=0.015,
   orientation_tolerance=np.deg2rad(1),
   max_frame_position_step=0.04,
@@ -85,7 +85,7 @@ def build_mjlab_gpu(
   Input qpos/joint_pos is only an IK seed hint; EEF targets are required.
   Adjacent target steps and actual FK endpoint steps have independent hard
   limits (4 cm / 7 degrees by default). Absolute per-frame tracking acceptance
-  remains 15 mm / 1 degree; proposals use only 1 mm / 0.2 degree perturbations.
+  remains 15 mm / 1 degree; proposals use 3 mm / 0.5 degree perturbations.
 
   No endpoint rest conditions are inferred. Acceleration is the centered
   interval-velocity difference. Budget exhaustion raises without returning a

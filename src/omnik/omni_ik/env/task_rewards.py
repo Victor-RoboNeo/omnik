@@ -24,6 +24,11 @@ TASK_REWARD_CONFIG = {
   "tcp_decay_scale_m": 0.02,
   "tcp_decay": "inverse_quadratic_after_full_reward_plateau",
   "tcp_reduction": "maximum_position_error_over_constrained_end_effectors",
+  "tcp_orientation_max_reward": 1.5,
+  "tcp_orientation_full_reward_tolerance_deg": 3.0,
+  "tcp_orientation_decay_scale_deg": 15.0,
+  "tcp_orientation_decay": "inverse_quadratic_after_full_reward_plateau",
+  "tcp_orientation_reduction": "maximum_orientation_error_over_constrained_end_effectors",
   "jerk_max_reward": 0.5,
   "jerk_full_reward_tolerance": 0.05,
   "jerk_decay_scale": 0.05,
@@ -37,7 +42,7 @@ TASK_REWARD_CONFIG = {
 
 def maximum_step_reward(dt: float) -> float:
   """Upper bound including the one-time terminal bonus (body maximum is 5)."""
-  return (5.0 + 1.5 + 0.5) * dt + 0.02 + 1.0
+  return (5.0 + 1.5 + TASK_REWARD_CONFIG["tcp_orientation_max_reward"] + 0.5) * dt + 0.02 + 1.0
 
 
 def eef_errors(eef_poses: torch.Tensor, eef_target: torch.Tensor):
@@ -86,6 +91,19 @@ def compute_task_reward(
   tcp_error = torch.where(position_mask, position, torch.zeros_like(position)).amax(-1)
   tcp_reward = 1.5 / (1.0 + ((tcp_error - 0.005).clamp_min(0) / 0.02).square())
   tcp_reward = torch.where(position_mask.any(-1), tcp_reward, torch.zeros_like(tcp_reward))
+  tcp_orientation_error = torch.where(
+    orientation_mask, orientation, torch.zeros_like(orientation)
+  ).amax(-1)
+  orientation_tolerance = math.radians(
+    TASK_REWARD_CONFIG["tcp_orientation_full_reward_tolerance_deg"]
+  )
+  orientation_scale = math.radians(TASK_REWARD_CONFIG["tcp_orientation_decay_scale_deg"])
+  tcp_orientation_reward = TASK_REWARD_CONFIG["tcp_orientation_max_reward"] / (
+    1.0 + ((tcp_orientation_error - orientation_tolerance).clamp_min(0) / orientation_scale).square()
+  )
+  tcp_orientation_reward = torch.where(
+    orientation_mask.any(-1), tcp_orientation_reward, torch.zeros_like(tcp_orientation_reward)
+  )
 
   q0, q1, q2 = previous_goal_positions.unbind(-2)
   third_difference = goal_positions - 3.0 * q2 + 3.0 * q1 - q0
@@ -98,9 +116,10 @@ def compute_task_reward(
     "exact_pass": exact_pass,
     "constrained": constrained,
     "tcp_reward": tcp_reward,
+    "tcp_orientation_reward": tcp_orientation_reward,
     "jerk_reward": jerk_reward,
     "frame_bonus": frame_bonus,
-    "dense_reward": dt * (tcp_reward + jerk_reward) + frame_bonus,
+    "dense_reward": dt * (tcp_reward + tcp_orientation_reward + jerk_reward) + frame_bonus,
     "tcp_error_m": tcp_error,
     "orientation_error_rad": torch.where(
       orientation_mask, orientation, torch.zeros_like(orientation)

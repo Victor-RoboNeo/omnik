@@ -31,6 +31,24 @@ def normal_equations(jacobian, error, weights, displacement, diagonal, damping,
   return a, b
 
 
+def normalized_system(jacobian, error, pmask, omask, ptol, otol):
+  """Normalize both residuals and Jacobian rows exactly as RobotModel.refine.
+
+  Keep the small normal solve in float64: with millimetre normalization, a
+  float32 J'J can lose the CPU's 0.05 diagonal in redundant joint directions.
+  FK, Jacobians and simulator state remain float32 on the GPU.
+  """
+  scale = torch.cat((pmask[..., None].expand(-1, -1, 3).double() / ptol,
+                     omask[..., None].expand(-1, -1, 3).double() / otol), dim=-1).flatten(1)
+  return jacobian.double() * scale[..., None], error.double() * scale
+
+
+def scale_step(delta, maximum):
+  """Bound the largest coordinate with one scalar, preserving joint direction."""
+  factor = (maximum / delta.abs().amax(dim=-1, keepdim=True).clamp_min(1e-12)).clamp_max(1.)
+  return delta * factor
+
+
 def reference_bounds(ranges, previous, reference_mask, velocity, dt):
   """Intersect joint ranges with a window about an immutable frame reference."""
   previous = np.asarray(previous, dtype=float)
@@ -58,6 +76,53 @@ class BatchResult:
   orientation_error_rad: np.ndarray
 
 
+def select_native_candidates(robot, history, eligible, iterations, goals,
+                             pmask, omask, low, high, ptol, otol):
+  """Choose the first native-valid inner-converged iterate for each seed.
+
+  CPU collision validity affects successful stopping, not its pose-only update
+  or line search. Keeping every possibly converged iterate therefore lets the
+  native checker recover that stopping rule without a host sync per iteration.
+  If none passes, return the numerical final state, as RobotModel.refine does;
+  the outer sampler may still accept it against the original fixed goal.
+  """
+  from omnik.ik_gen.kinematics import pose_error
+
+  n, _, _ = history.shape
+  qpos = np.repeat(robot.neutral[None], n, axis=0)
+  converged = np.zeros(n, dtype=bool)
+  selected_iterations = np.asarray(iterations, dtype=int).copy()
+  pe = np.zeros((n, len(robot.eefs)))
+  oe = np.zeros_like(pe)
+  checks, intermediate = 0, 0
+
+  def state(row, step):
+    q = robot.neutral.copy()
+    q[robot.active_qpos] = np.clip(history[row, step], low[row], high[row])
+    dp, dr = pose_error(robot.fk(q), goals[row])
+    return q, np.where(pmask[row], np.linalg.norm(dp, axis=-1), 0.), np.where(
+      omask[row], np.linalg.norm(dr, axis=-1), 0.)
+
+  for row in range(n):
+    for step in np.flatnonzero(eligible[row]):
+      q, p, o = state(row, step)
+      if not ((p <= ptol).all() and (o <= otol).all()):
+        continue
+      checks += 1
+      good, _ = robot.valid(q)
+      if good:
+        qpos[row], pe[row], oe[row] = q, p, o
+        converged[row] = True
+        selected_iterations[row] = step
+        intermediate += int(step < iterations[row])
+        break
+    if not converged[row]:
+      qpos[row], pe[row], oe[row] = state(row, -1)
+  return BatchResult(qpos, converged, selected_iterations, pe, oe), dict(
+    native_feasibility_checks=checks, intermediate_selected=intermediate,
+    inner_history_candidates=int(np.count_nonzero(eligible)))
+
+
 class MjlabGPUBackend:
   """Persistent GPU model, zero-copy Warp views and optional CUDA graph replay.
 
@@ -66,9 +131,9 @@ class MjlabGPUBackend:
   warm starts in order, then validates the actual DP predecessor independently.
   """
 
-  def __init__(self, robot, *, device="cuda:0", batch_size=256, damping=0.02,
-               temporal_weight=1e-5, temporal_joint_weights=None, max_dq=0.2,
-               position_weight=1.0, orientation_weight=0.3, cuda_graph=True):
+  def __init__(self, robot, *, device="cuda:0", batch_size=256, damping=np.sqrt(.05),
+               temporal_weight=0., temporal_joint_weights=None, max_dq=0.12,
+               position_weight=1.0, orientation_weight=1.0, cuda_graph=True):
     if robot.active_ball_names or robot.free_base is not None:
       raise ValueError("build_mjlab_gpu supports scalar active joints only; active ball/free-base coordinates are unsupported")
     if len(robot.active_qpos) != len(robot.active_dofs) or not len(robot.active_qpos):
@@ -116,7 +181,9 @@ class MjlabGPUBackend:
     self.wp_stream = wp.stream_from_torch(self.stream)
     self.buffers = {}
     self.statistics = dict(batches=0, seeds=0, solve_wall_s=0.0, graph_captures=0,
-                           graph_setup_s=0.0)
+                           graph_setup_s=0.0, native_selection_s=0.0,
+                           native_feasibility_checks=0, intermediate_selected=0,
+                           inner_history_candidates=0)
     with wp.ScopedDevice(str(self.device)), torch.cuda.stream(self.stream), wp.ScopedStream(self.wp_stream):
       self.model = mjwarp.put_model(robot.model)
     self.cpu_data = mujoco.MjData(robot.model)
@@ -130,11 +197,16 @@ class MjlabGPUBackend:
       gpu=torch.cuda.get_device_name(self.device), gpu_batch_size=self.batch_size,
       active_joints=list(self.robot.active_names), active_qpos_indices=self.robot.active_qpos.tolist(),
       active_dof_indices=self.robot.active_dofs.tolist(), dtype="float32",
+      solve_dtype="float64", residual_normalization="inner position/orientation tolerances",
       damping=self.damping, damping_diagonal=self.damping**2,
       temporal_weight=self.temporal_weight, temporal_joint_weights=self.temporal_joint_weights.tolist(),
       position_weight=self.position_weight, orientation_weight=self.orientation_weight,
       weight_convention="diagonal entries of W, not squared residual multipliers",
-      max_dq=self.max_dq, cuda_graph=self.cuda_graph,
+      max_dq=self.max_dq, step_limit="whole-vector proportional scaling",
+      backtracking_scales=[1., .5, .25, .125, .0625],
+      candidate_selection="first native-valid inner-converged iterate; otherwise numerical final state",
+      history="all possibly inner-converged iterates, without truncation",
+      cuda_graph=self.cuda_graph,
     )
 
   def _buffer(self, capacity):
@@ -150,8 +222,8 @@ class MjlabGPUBackend:
     n, nq, eefs = len(seeds), self.robot.model.nq, len(self.robot.eefs)
     if seeds.shape != (n, nq) or not n or not np.isfinite(seeds).all():
       raise ValueError(f"seeds must be nonempty finite [N,{nq}]")
-    if isinstance(max_iterations, bool) or not isinstance(max_iterations, int) or max_iterations < 1:
-      raise ValueError("max_iterations must be a positive integer")
+    if isinstance(max_iterations, bool) or not isinstance(max_iterations, int) or max_iterations < 0:
+      raise ValueError("max_iterations must be a nonnegative integer")
     for value in (position_tolerance, orientation_tolerance):
       if not np.isfinite(value) or value <= 0:
         raise ValueError("IK tolerances must be finite and positive")
@@ -175,7 +247,7 @@ class MjlabGPUBackend:
       raise ValueError("velocity limits must be positive (infinity is allowed)")
     low, high = reference_bounds(self.robot.ranges, previous[:, self.robot.active_qpos],
                                 mask, velocity[self.robot.active_dofs], dt)
-    result = []
+    histories, step_counts = [], []
     start = perf_counter()
     with torch.cuda.device(self.device), torch.cuda.stream(self.stream), self.wp.ScopedDevice(str(self.device)), self.wp.ScopedStream(self.wp_stream):
       for offset in range(0, n, self.batch_size):
@@ -188,22 +260,26 @@ class MjlabGPUBackend:
                  position_tolerance, orientation_tolerance)
         buf.run(max_iterations)
         # A single packed host transfer per batch, never in the iteration loop.
-        packed = torch.cat((buf.best_q, buf.best_pe, buf.best_oe,
+        packed = torch.cat((buf.history.transpose(0, 1).flatten(1),
                             buf.steps[:, None].float()), dim=1)[:count].cpu().numpy()
-        result.append(packed)
+        histories.append(packed[:, :-1].reshape(count, max_iterations + 1, -1))
+        step_counts.append(packed[:, -1].astype(int))
         self.statistics["batches"] += 1
+    history = np.concatenate(histories)
+    selection_start = perf_counter()
+    # Simulator history stores active coordinates plus a conservative pose mask.
+    # Recompute selected errors and validity with native float64 MuJoCo, including
+    # exact locked coordinates and the immutable full-frame velocity window.
+    result, counts = select_native_candidates(
+      self.robot, history[..., :-1], history[..., -1].astype(bool),
+      np.concatenate(step_counts), goals, pmask, omask, low, high,
+      position_tolerance, orientation_tolerance)
+    self.statistics["native_selection_s"] += perf_counter() - selection_start
+    for name, value in counts.items():
+      self.statistics[name] += value
     self.statistics["seeds"] += n
     self.statistics["solve_wall_s"] += perf_counter() - start
-    packed = np.concatenate(result)
-    pe, oe = packed[:, nq:nq + eefs], packed[:, nq + eefs:nq + 2 * eefs]
-    converged = np.all(pe <= position_tolerance, axis=1) & np.all(oe <= orientation_tolerance, axis=1)
-    # Restore exact locked coordinates and snap FP32 boundary roundoff into
-    # the original float64 frame window. Candidate FK/collisions are checked
-    # independently by the builder after this conversion.
-    qpos = np.repeat(self.robot.neutral[None], n, axis=0)
-    qpos[:, self.robot.active_qpos] = np.clip(packed[:, :nq][:, self.robot.active_qpos], low, high)
-    return BatchResult(qpos, converged,
-                       packed[:, -1].astype(int), pe, oe)
+    return result
 
   @torch.inference_mode()
   def fk_jacobian(self, qpos):
@@ -240,14 +316,14 @@ class _Batch:
     self.diagonal = torch.zeros_like(self.previous)
     self.low, self.high = torch.zeros_like(self.previous), torch.zeros_like(self.previous)
     self.weights = torch.zeros((n, 6 * len(robot.eefs)), device=dev)
-    self.ptol, self.otol = torch.ones((), device=dev), torch.ones((), device=dev)
+    self.ptol = torch.ones((), device=dev, dtype=torch.float64)
+    self.otol = torch.ones((), device=dev, dtype=torch.float64)
+    self.residual_scales = torch.zeros_like(self.weights, dtype=torch.float64)
     self.seed = torch.zeros_like(self.q)
-    self.best_q = torch.zeros_like(self.q)
-    self.best_score = torch.full((n,), torch.inf, device=dev)
-    self.best_pe = torch.zeros_like(self.pmask, dtype=torch.float32)
-    self.best_oe = torch.zeros_like(self.best_pe)
     self.steps = torch.zeros(n, device=dev, dtype=torch.int32)
+    self.alive = torch.ones(n, device=dev, dtype=torch.bool)
     self.graphs = {}
+    self.histories = {}
     self.jacp = [wp.zeros((n, 3, robot.model.nv), dtype=float) for _ in robot.eefs]
     self.jacr = [wp.zeros((n, 3, robot.model.nv), dtype=float) for _ in robot.eefs]
     self.points = [wp.zeros(n, dtype=wp.vec3) for _ in robot.eefs]
@@ -289,11 +365,15 @@ class _Batch:
     w = torch.cat((self.pmask[..., None].expand(-1, -1, 3) * self.b.position_weight,
                    self.omask[..., None].expand(-1, -1, 3) * self.b.orientation_weight), dim=-1)
     self.weights.copy_(w.reshape(self.capacity, -1))
+    scales = torch.cat((self.pmask[..., None].expand(-1, -1, 3).double() / self.ptol,
+                        self.omask[..., None].expand(-1, -1, 3).double() / self.otol), dim=-1)
+    self.residual_scales.copy_(scales.flatten(1))
 
-  def kinematics(self):
+  def kinematics(self, with_jacobian=True):
     b = self.b
     b.mjwarp.kinematics(b.model, self.data)
-    b.mjwarp.com_pos(b.model, self.data)
+    if with_jacobian:
+      b.mjwarp.com_pos(b.model, self.data)
     poses, jacobians = [], []
     for e, (kind, idx, _, _) in enumerate(b.robot.eefs):
       if kind == "site":
@@ -303,34 +383,33 @@ class _Batch:
         source = self.body_quat[:, idx]
         pos = self.body_pos[:, idx] + b.quat_apply(source, self.offsets[e])
         quat = b.quat_mul(source, self.orientations[e])
-      self.point_views[e].copy_(pos)
-      b.mjwarp.jac(b.model, self.data, self.jacp[e], self.jacr[e], self.points[e], self.bodies[e])
       poses.append(torch.cat((pos, quat), dim=-1))
-      jacobians.append(torch.cat((self.jacp_views[e], self.jacr_views[e]), dim=1))
-    return torch.stack(poses, dim=1), torch.stack(jacobians, dim=1)
+      if with_jacobian:
+        self.point_views[e].copy_(pos)
+        b.mjwarp.jac(b.model, self.data, self.jacp[e], self.jacr[e], self.points[e], self.bodies[e])
+        jacobians.append(torch.cat((self.jacp_views[e], self.jacr_views[e]), dim=1))
+    return torch.stack(poses, dim=1), torch.stack(jacobians, dim=1) if with_jacobian else None
 
-  def evaluate(self):
-    poses, jacobian = self.kinematics()
+  def evaluate(self, with_jacobian=True):
+    poses, jacobian = self.kinematics(with_jacobian)
     pe, oe = self.b.pose_error(poses[..., :3].reshape(-1, 3), poses[..., 3:].reshape(-1, 4),
                                self.targets[..., :3].reshape(-1, 3), self.targets[..., 3:].reshape(-1, 4))
     pe, oe = pe.reshape(self.capacity, -1, 3), oe.reshape(self.capacity, -1, 3)
     pe = torch.where(self.pmask[..., None], pe, 0.0)
     oe = torch.where(self.omask[..., None], oe, 0.0)
     pn, on = pe.norm(dim=-1), oe.norm(dim=-1)
-    score = ((pn / self.ptol)**2 + (on / self.otol)**2).sum(dim=-1)
-    better = torch.isfinite(score) & (score < self.best_score)
-    self.best_score.copy_(torch.where(better, score, self.best_score))
-    self.best_q.copy_(torch.where(better[:, None], self.q, self.best_q))
-    self.best_pe.copy_(torch.where(better[:, None], pn, self.best_pe))
-    self.best_oe.copy_(torch.where(better[:, None], on, self.best_oe))
-    done = (pn <= self.ptol).all(dim=-1) & (on <= self.otol).all(dim=-1)
     error = torch.cat((pe, oe), dim=-1).reshape(self.capacity, -1)
-    return error, jacobian.flatten(1, 2).index_select(-1, self.active_dof), done
+    if with_jacobian:
+      jacobian, error = normalized_system(
+        jacobian.flatten(1, 2).index_select(-1, self.active_dof), error,
+        self.pmask, self.omask, self.ptol, self.otol)
+    else:
+      error = error.double() * self.residual_scales
+    return error, jacobian, pn, on, error.square().sum(dim=-1)
 
-  def iterate(self):
-    error, jacobian, done = self.evaluate()
+  def iterate(self, error, jacobian, score):
     q = self.q.index_select(-1, self.active_q)
-    a, rhs = normal_equations(jacobian, error, self.weights, q - self.previous,
+    a, rhs = normal_equations(jacobian, error, self.weights, q.double() - self.previous.double(),
                                self.diagonal, self.b.damping, self.b.temporal_weight)
     # The damped normal matrix is SPD. This path is capture-safe on BASAL's
     # CUDA 12.6 stack also for 14/18 DOFs, where solve_ex's LU dispatch may
@@ -340,25 +419,42 @@ class _Batch:
     intermediate = torch.linalg.solve_triangular(factor, rhs.unsqueeze(-1), upper=False)
     dq = torch.linalg.solve_triangular(factor.transpose(-1, -2), intermediate, upper=True)
     dq = dq.squeeze(-1)
-    valid = (info == 0) & torch.isfinite(dq).all(dim=-1) & ~done
-    # Clamp the complete frame displacement separately from this iteration step.
-    update = q + dq.clamp(-self.b.max_dq, self.b.max_dq)
-    update = torch.maximum(self.low, torch.minimum(self.high, update))
-    self.q[:, self.active_q] = torch.where(valid[:, None], update, q)
-    self.steps.add_((~done).int())
+    valid = self.alive & (info == 0) & torch.isfinite(dq).all(dim=-1)
+    dq = scale_step(dq, self.b.max_dq).to(q.dtype)
+    accepted = torch.zeros_like(valid)
+    update = q.clone()
+    # Fixed-shape GPU backtracking. Each row chooses its first improving scale,
+    # never the smallest residual among scales, and stalled rows stay frozen.
+    for scale in (1., .5, .25, .125, .0625):
+      trial = torch.maximum(self.low, torch.minimum(self.high, q + scale * dq))
+      self.q[:, self.active_q] = torch.where(valid[:, None], trial, q)
+      _, _, _, _, trial_score = self.evaluate(with_jacobian=False)
+      improved = valid & ~accepted & torch.isfinite(trial_score) & (trial_score < score - 1e-10)
+      update = torch.where(improved[:, None], trial, update)
+      accepted = accepted | improved
+    self.q[:, self.active_q] = update
+    self.alive.logical_and_(accepted)
 
   def execute(self, iterations):
     self.q.copy_(self.seed)
-    self.best_q.copy_(self.seed)
-    self.best_score.fill_(torch.inf)
-    self.best_pe.fill_(torch.inf)
-    self.best_oe.fill_(torch.inf)
     self.steps.zero_()
-    for _ in range(iterations):
-      self.iterate()
-    self.evaluate()  # Re-evaluate the last update; never return stale FK/errors.
+    self.alive.fill_(True)
+    for iteration in range(iterations + 1):
+      error, jacobian, pn, on, score = self.evaluate(with_jacobian=iteration < iterations)
+      # Include a small numerical margin; native FK applies the exact tolerance.
+      # All possibly successful states are kept, including iteration zero/final.
+      possible = self.alive & (pn <= self.ptol + 1e-6).all(dim=-1) & (on <= self.otol + 1e-6).all(dim=-1)
+      self.history[iteration].copy_(torch.cat((self.q.index_select(-1, self.active_q),
+                                             possible[:, None].float()), dim=-1))
+      self.steps.copy_(torch.where(self.alive, iteration, self.steps))
+      if iteration < iterations:
+        self.iterate(error, jacobian, score)
 
   def run(self, iterations):
+    if iterations not in self.histories:
+      self.histories[iterations] = torch.empty(
+        (iterations + 1, self.capacity, len(self.b.robot.active_qpos) + 1), device=self.b.device)
+    self.history = self.histories[iterations]
     if not self.b.cuda_graph:
       self.execute(iterations)
       return
@@ -366,7 +462,7 @@ class _Batch:
       start = perf_counter()
       # Warm up Warp kernels, TorchScript specializations and factorization before
       # capture. All Warp launches use the same stream as Torch.
-      self.execute(2)
+      self.execute(min(2, iterations))
       self.b.stream.synchronize()
       graph = torch.cuda.CUDAGraph()
       with torch.cuda.graph(graph, stream=self.b.stream):

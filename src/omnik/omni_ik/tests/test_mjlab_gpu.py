@@ -18,8 +18,12 @@ from omnik.omni_ik.data.io import metadata
 from omnik.omni_ik.data.mjlab_gpu import build_mjlab_gpu
 from omnik.omni_ik.data.mjlab_gpu_backend import (
   MjlabGPUBackend,
+  _Batch,
   normal_equations,
+  normalized_system,
   reference_bounds,
+  scale_step,
+  select_native_candidates,
 )
 from omnik.omni_ik.data.mjlab_gpu_cli import (
   _make_robot,
@@ -127,6 +131,115 @@ def test_joint_normal_equations_match_independent_least_squares():
     np.testing.assert_allclose(actual[i], np.linalg.lstsq(matrix, rhs, rcond=None)[0], atol=1e-11)
 
 
+def test_cpu_normalized_update_keeps_small_damping_in_redundant_directions():
+  rng = np.random.default_rng(87)
+  j, e = rng.normal(size=(2, 12, 18)), rng.normal(size=(2, 12))
+  pm = np.array([[True, True], [False, True]])
+  om = np.array([[True, True], [True, False]])
+  scaled_j, scaled_e = normalized_system(torch.tensor(j), torch.tensor(e),
+    torch.tensor(pm), torch.tensor(om), .001, np.deg2rad(.2))
+  a, rhs = normal_equations(scaled_j, scaled_e, torch.ones((2, 12)),
+    torch.zeros((2, 18)), torch.zeros((2, 18)), np.sqrt(.05), 0.)
+  delta = scale_step(torch.linalg.solve(a, rhs.unsqueeze(-1)).squeeze(-1), .12).numpy()
+  assert a.dtype == torch.float64
+  for row in range(2):
+    scale = np.concatenate((np.repeat(pm[row, :, None] / .001, 3, axis=1),
+      np.repeat(om[row, :, None] / np.deg2rad(.2), 3, axis=1)), axis=1).ravel()
+    native_j, native_e = j[row] * scale[:, None], e[row] * scale
+    expected = np.linalg.solve(native_j.T @ native_j + .05 * np.eye(18), native_j.T @ native_e)
+    expected *= min(1., .12 / max(1e-12, np.max(np.abs(expected))))
+    np.testing.assert_allclose(delta[row], expected, atol=2e-9)
+
+
+def test_step_scaling_preserves_direction_including_zero_update():
+  result = scale_step(torch.tensor([[.6, -.3, .06], [.03, -.04, 0.], [0., 0., 0.]]), .12)
+  np.testing.assert_allclose(result, [[.12, -.06, .012], [.03, -.04, 0.], [0., 0., 0.]], atol=1e-8)
+
+
+def line_search_batch(q, objective):
+  # Exercise the production batched line search on a nonlinear analytic problem.
+  batch = _Batch.__new__(_Batch)
+  batch.b = SimpleNamespace(damping=np.sqrt(.05), temporal_weight=0., max_dq=2.)
+  batch.q = torch.tensor([[q]], dtype=torch.float64)
+  batch.active_q = torch.tensor([0])
+  batch.previous = torch.zeros_like(batch.q)
+  batch.weights = torch.ones_like(batch.q)
+  batch.diagonal = torch.zeros_like(batch.q)
+  batch.low, batch.high = torch.full_like(batch.q, -10.), torch.full_like(batch.q, 10.)
+  batch.alive = torch.ones(1, dtype=torch.bool)
+  batch.evaluate = lambda **kw: (None, None, None, None, objective(batch.q[:, 0]))
+  return batch
+
+
+def test_backtracking_takes_first_improvement_and_freezes_a_stalled_seed():
+  batch = line_search_batch(1., lambda q: (q**3 - 2*q + 2)**2)
+  batch.iterate(torch.tensor([[-1.]], dtype=torch.float64),
+    torch.tensor([[[1.]]], dtype=torch.float64), torch.tensor([1.], dtype=torch.float64))
+  # Full and half steps increase the residual; the quarter step improves it.
+  assert batch.q.item() == pytest.approx(1. - .25 / 1.05)
+  assert batch.alive.item()
+  previous = batch.q.clone()
+  batch.evaluate = lambda **kw: (None, None, None, None, torch.tensor([1.], dtype=torch.float64))
+  batch.iterate(torch.tensor([[1.]], dtype=torch.float64),
+    torch.tensor([[[1.]]], dtype=torch.float64), torch.tensor([1.], dtype=torch.float64))
+  assert not batch.alive.item()
+  torch.testing.assert_close(batch.q, previous)
+
+
+def test_backtracking_does_not_replace_first_improvement_with_best_trial():
+  batch = line_search_batch(.45, lambda q: (1. - q**2)**2)
+  batch.iterate(torch.tensor([[1. - .45**2]], dtype=torch.float64),
+    torch.tensor([[[.9]]], dtype=torch.float64), torch.tensor([(1. - .45**2)**2], dtype=torch.float64))
+  delta = .9 * (1. - .45**2) / (.9**2 + .05)
+  assert batch.q.item() == pytest.approx(.45 + delta)
+  assert (1. - (.45 + .5*delta)**2)**2 < (1. - batch.q.item()**2)**2
+
+
+def test_native_selection_keeps_earlier_feasible_iterate_and_failure_final(robot):
+  rows = np.repeat(robot.neutral[None], 3, axis=0)
+  waist = robot.scalar["waist"][1]
+  rows[:, waist] += [.0008, .0005, .0001]
+  goal = robot.fk(robot.neutral)
+  original_valid = robot.valid
+  # Pose keeps improving while native feasibility changes along the path.
+  robot.valid = lambda q: (bool(q[waist] >= .0004), "test_clearance")
+  history = rows[:, robot.active_qpos][None]
+  low = robot.ranges[:, 0][None]
+  high = robot.ranges[:, 1][None]
+  try:
+    batch, counts = select_native_candidates(robot, history, np.ones((1, 3), bool), [2],
+      goal[None], np.ones((1, 2), bool), np.ones((1, 2), bool), low, high, .001, .01)
+    np.testing.assert_allclose(batch.qpos[0], rows[0])
+    assert batch.converged[0] and batch.iterations[0] == 0
+    assert counts["intermediate_selected"] == 1
+    robot.valid = lambda q: (bool(q[waist] < .0002), "test_clearance")
+    batch, _ = select_native_candidates(robot, history, np.ones((1, 3), bool), [2],
+      goal[None], np.ones((1, 2), bool), np.ones((1, 2), bool), low, high, .001, .01)
+    np.testing.assert_allclose(batch.qpos[0], rows[2])
+    assert batch.converged[0] and batch.iterations[0] == 2
+    robot.valid = lambda q: (False, "test_clearance")
+    batch, _ = select_native_candidates(robot, history, np.ones((1, 3), bool), [2],
+      goal[None], np.ones((1, 2), bool), np.ones((1, 2), bool), low, high, .001, .01)
+    np.testing.assert_allclose(batch.qpos[0], rows[-1])
+    assert not batch.converged[0] and batch.iterations[0] == 2
+  finally:
+    robot.valid = original_valid
+
+
+def test_outer_sampler_can_accept_a_valid_inner_failure(robot):
+  from omnik.omni_ik.data.mjlab_gpu_sampling import sample_frame_gpu
+  q = robot.neutral.copy()
+  q[robot.scalar["waist"][1]] += .002
+  backend = SimpleNamespace(refine=lambda seeds, *a, **kw: SimpleNamespace(
+    qpos=np.repeat(q[None], len(seeds), axis=0),
+    converged=np.zeros(len(seeds), bool), iterations=np.ones(len(seeds), int)))
+  choices, stats = sample_frame_gpu(robot, backend, robot.fk(robot.neutral),
+    np.ones(2, bool), np.ones(2, bool), [], [], None, None, np.random.default_rng(1),
+    count=1, attempts=1, retrieval_count=1, ik_iterations=1, ptol=.004, otol=.01,
+    pradius=0., oradius=0.)
+  assert len(choices) == 1 and stats["accepted"] == 1 and stats["ik_converged"] == 0
+
+
 def test_full_frame_bounds_remain_about_fixed_reference():
   previous = np.array([[.2, -.1], [.2, -.1]])
   low, high = reference_bounds([[-1., 1.], [-.2, .2]], previous, [True, False], [.3, .6], .1)
@@ -156,7 +269,10 @@ def test_new_parser_has_independent_options():
   assert args.max_frame_position_step == .04
   assert args.max_frame_orientation_step_deg == 7
   assert args.position_tolerance == .015 and args.orientation_tolerance_deg == 1
-  assert args.position_radius == .001 and args.orientation_radius_deg == .2
+  assert args.position_radius == .003 and args.orientation_radius_deg == .5
+  assert args.damping**2 == pytest.approx(.05)
+  assert args.temporal_weight == 0. and args.ik_max_dq == .12
+  assert args.ik_position_weight == args.ik_orientation_weight == 1.
 
 
 def test_sixty_hz_split_then_thirty_hz_preserves_all_deltas(robot, tmp_path):
@@ -388,6 +504,30 @@ def test_gpu_graph_captures_realistic_18_dof_normal_matrix(robot_config):
   result = backend.refine(seeds, target, [True, True], [True, True], max_iterations=40)
   assert result.converged.all()
   assert backend.statistics["graph_captures"] == 1
+
+
+def test_gpu_eager_graph_and_cpu_refine_agree_on_small_reachable_targets(gpu_backend):
+  robot = gpu_backend.robot
+  data, _ = trajectory_for(robot, frames=2)
+  seeds = np.repeat(robot.neutral[None], 4, axis=0)
+  goals = np.repeat(data["eef_poses"][-1:], 4, axis=0)
+  options = dict(max_iterations=10, position_tolerance=.001, orientation_tolerance=np.deg2rad(.2))
+  eager = MjlabGPUBackend(robot, batch_size=16, cuda_graph=False)
+  result = gpu_backend.refine(seeds, goals, [True, True], [True, True], **options)
+  plain = eager.refine(seeds, goals, [True, True], [True, True], **options)
+  native = [robot.refine(seed, target, [True, True], [True, True], **options)
+            for seed, target in zip(seeds, goals, strict=True)]
+  assert result.converged.all() and plain.converged.all()
+  np.testing.assert_allclose(result.qpos, plain.qpos, atol=3e-6)
+  np.testing.assert_allclose(result.qpos, [q for q, _ in native], atol=3e-5)
+  np.testing.assert_array_equal(result.iterations, plain.iterations)
+  np.testing.assert_array_equal(result.iterations, [info["iterations"] for _, info in native])
+  # Changing the iteration count must select the matching history on replay.
+  zero = gpu_backend.refine(seeds, goals, [True, True], [True, True], max_iterations=0)
+  np.testing.assert_array_equal(zero.qpos, seeds)
+  assert not zero.converged.any() and not zero.iterations.any()
+  replay = gpu_backend.refine(seeds, goals, [True, True], [True, True], **options)
+  np.testing.assert_allclose(replay.qpos, result.qpos, atol=1e-7)
 
 
 def test_gpu_complete_build_and_independent_final_validation(gpu_backend):

@@ -37,7 +37,8 @@ def sample_frame_gpu(robot, backend, goal, pmask, omask, old, neighbors, hint,
       seed = robot.sample(rng.random((1, robot.sample_dimension)))[0]
     seed = robot.project(seed)
     # Keep unrestricted discovery seeds as well as frame-bounded continuation
-    # seeds. Only the latter have a temporal penalty/window; all selected DP
+    # seeds. Only the latter have a reference window (and an optional temporal
+    # penalty, disabled by default to match CPU refine); all selected DP
     # edges subsequently face the same hard velocity/acceleration validation.
     use_reference = bool(len(references)) and attempt % 4 != 3
     reference = min(references, key=lambda q: float(np.linalg.norm(robot.difference(q, seed)))) if use_reference else seed
@@ -58,6 +59,9 @@ def sample_frame_gpu(robot, backend, goal, pmask, omask, old, neighbors, hint,
       position_tolerance=min(0.001, ptol * 0.25),
       orientation_tolerance=min(np.deg2rad(0.2), otol * 0.25),
     )
+    # The backend keeps every possibly inner-converged iterate and selects the
+    # first native-valid one. Inner failure is still eligible for outer checking,
+    # following process_goal's acceptance against the unperturbed fixed target.
     solutions = batch.qpos
     statistics.update(ik_calls=attempts, ik_converged=int(batch.converged.sum()),
                       ik_iterations=int(batch.iterations.sum()),
