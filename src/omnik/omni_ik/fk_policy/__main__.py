@@ -14,9 +14,11 @@ def main():
   commands = parser.add_subparsers(dest="command", required=True)
   train = commands.add_parser("train", help="Model-free GPU training; no FK/reward backprop")
   train.add_argument("--input", required=True, help="EEF NPZ, source directory, or dataset root")
-  train.add_argument("--robot-config", required=True)
+  train.add_argument("--robot-config",
+    help="Robot JSON; overrides config.robot_config. Relative CLI paths use cwd")
   train.add_argument("--run-dir", required=True)
-  train.add_argument("--config", help="JSON overrides; see print-config")
+  train.add_argument("--config",
+    help="Training JSON; defaults to package flashsac.json. JSON src/... paths use repo root")
   train.add_argument("--device", default="cuda:0")
   train.add_argument("--num-envs", type=int, help="Environment slots per GPU")
   train.add_argument("--total-steps", type=int, help="Cumulative global transitions across every GPU")
@@ -36,16 +38,20 @@ def main():
   commands.add_parser("print-config", help="Print complete editable defaults as JSON")
   args = parser.parse_args()
   if args.command == "print-config":
-    from .config import TrainConfig
+    from .config import load_config
 
-    result = TrainConfig().to_dict()
+    result = load_config().to_dict()
   elif args.command == "train":
     from .config import load_config
-    from .runner import train as train_policy
 
     cfg = load_config(args.config, {"num_envs": args.num_envs,
-      "total_steps": args.total_steps, "seed": args.seed})
-    result = train_policy(args.input, args.robot_config, args.run_dir, cfg,
+      "total_steps": args.total_steps, "seed": args.seed,
+      "robot_config": args.robot_config})
+    if cfg.robot_config is None:
+      parser.error("train requires --robot-config or robot_config in the training JSON")
+    from .runner import train as train_policy
+
+    result = train_policy(args.input, cfg.robot_config, args.run_dir, cfg,
       device=args.device, resume=args.resume, dry_run=args.dry_run,
       deadline_unix_s=args.deadline_unix_s)
   else:

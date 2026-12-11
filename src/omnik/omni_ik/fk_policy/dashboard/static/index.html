@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>FK Policy · 训练监控</title>
+  <link rel="stylesheet" href="/static/style.css?v=reward-details-20261210">
+  <script src="/static/app.js?v=reward-details-20261210" defer></script>
+</head>
+<body>
+  <aside class="sidebar" aria-label="实验选择">
+    <a class="brand" href="/"><span class="brand-mark">FK</span><span>Policy Monitor<small>BASAL · 训练观测</small></span></a>
+    <div class="sidebar-heading"><h2>实验</h2><span id="run-count" class="count">0</span></div>
+    <label class="search"><span class="sr-only">搜索实验</span><input id="run-search" type="search" placeholder="搜索名称 / Job ID" autocomplete="off"></label>
+    <p class="sidebar-hint">勾选对比，最多 4 个。点击名称查看详情。</p>
+    <div id="run-list" class="run-list"><p class="placeholder">正在读取实验…</p></div>
+    <div class="sidebar-footer"><span class="live-dot"></span>只读监控<span id="list-updated">列表每 30 秒更新</span></div>
+  </aside>
+
+  <main>
+    <header class="page-header">
+      <div><p class="eyebrow">TRAINING OBSERVATORY</p><h1>FK Policy 训练监控</h1><p class="subtitle">实时对比学习进度、末端误差与奖励组成</p></div>
+      <div class="connection"><span id="connection-badge" class="badge pending"><span class="status-dot"></span><span id="connection-text">连接中</span></span><span id="last-updated">等待数据</span></div>
+    </header>
+    <div id="notice" class="notice" role="status" hidden></div>
+    <section class="selection-bar" aria-label="当前对比实验"><div id="selected-runs" class="selected-runs"></div><button id="refresh-button" class="button" type="button">刷新列表</button></section>
+    <div id="empty-state" class="empty-state" hidden><h2>选择要查看的实验</h2><p>从左侧勾选实验，即可查看实时曲线与配置。</p></div>
+    <div id="dashboard-content">
+      <section class="focus-heading"><div><span class="muted">当前详情</span><h2 id="focus-name">等待实验数据</h2></div><span id="focus-path" class="focus-path"></span></section>
+      <section id="summary-cards" class="summary-grid" aria-label="训练概览"></section>
+      <section class="chart-controls" aria-label="图表设置">
+        <div class="control-group"><label for="x-axis">横轴</label><select id="x-axis"><option value="control">控制步</option><option value="transitions">Global transitions</option><option value="elapsed">累计训练时间 · min</option></select></div>
+        <div class="control-group"><label for="smoothing">平滑</label><select id="smoothing"><option value="0">关闭 · 原始值</option><option value="0.6">轻度 · EMA 0.6</option><option value="0.9">适中 · EMA 0.9</option><option value="0.98">强 · EMA 0.98</option></select></div>
+        <label class="checkbox-inline"><input id="show-raw" type="checkbox" checked>显示原始曲线</label>
+        <a class="button" href="#reward-breakdown">Reward 细项 ↓</a>
+        <span class="controls-note">悬停查看原始值 · 缺失指标留空</span>
+      </section>
+      <section class="charts-grid" aria-label="训练曲线">
+        <article class="panel chart-panel wide"><div class="panel-header"><div><h2>Reward</h2><p>每条 transition 的均值，包含实际权重与 dt 缩放</p></div><label><span class="sr-only">奖励曲线指标</span><select id="reward-metric"></select></label></div><div class="chart" data-chart="reward"></div></article>
+        <article class="panel chart-panel"><div class="panel-header"><div><h2>末端位置误差</h2><p>双手最大误差的均值 · m</p></div></div><div class="chart" data-chart="position"></div></article>
+        <article class="panel chart-panel"><div class="panel-header"><div><h2>末端朝向误差</h2><p>双手最大误差的均值 · °</p></div></div><div class="chart" data-chart="orientation"></div></article>
+        <article class="panel chart-panel"><div class="panel-header"><div><h2>Temperature</h2><p>实际使用的 entropy coefficient α</p></div></div><div class="chart" data-chart="temperature"></div></article>
+        <article class="panel chart-panel"><div class="panel-header"><div><h2>Actor loss</h2><p>训练窗口内均值</p></div></div><div class="chart" data-chart="actor"></div></article>
+        <article class="panel chart-panel"><div class="panel-header"><div><h2>Critic loss</h2><p>训练窗口内均值</p></div></div><div class="chart" data-chart="critic"></div></article>
+        <article class="panel chart-panel"><div class="panel-header"><div><h2>训练速度</h2><p>包含并行同步与 learner 更新</p></div><label><span class="sr-only">速度指标</span><select id="speed-metric"><option value="vector_step_wall_s">秒 / 控制步</option><option value="window_transitions_per_s">Transitions / 秒</option><option value="learner_update_s">秒 / learner update</option></select></label></div><div class="chart" data-chart="speed"></div></article>
+        <article class="panel chart-panel"><div class="panel-header"><div><h2>完整路径成功率</h2><p>已完成路径的窗口统计</p></div><label><span class="sr-only">成功率层级</span><select id="success-metric"><option value="whole_path_success_rate">整轨合格率</option><option value="complete_path_tier1_rate">Tier 1</option><option value="complete_path_tier2_rate">Tier 2</option><option value="complete_path_tier3_rate">Tier 3</option><option value="collision_free_path_rate">无碰撞路径</option></select></label></div><div class="chart" data-chart="success"></div></article>
+        <article class="panel chart-panel"><div class="panel-header"><div><h2>DHER 采样</h2><p>0 表示尚未匹配；无该字段的实验留空</p></div><label><span class="sr-only">DHER 指标</span><select id="dher-metric"><option value="dher_actual_fraction">Actual fraction</option><option value="dher_requested_fraction">Requested fraction</option><option value="dher_match_rate">Match rate</option><option value="dher_recent_success_rate">Recent success rate</option></select></label></div><div class="chart" data-chart="dher"></div></article>
+      </section>
+      <section id="reward-breakdown" class="reward-breakdown" aria-labelledby="reward-breakdown-title">
+        <header class="reward-section-heading"><div><h2 id="reward-breakdown-title">Reward 细项曲线</h2><p>13 项实际贡献 · 颜色对应所选实验 · 共用上方横轴与平滑设置</p></div><span class="count">13 项</span></header>
+        <p class="reward-scale-note">已包含权重与 dt 缩放，尚未经过 learner 的 reward normalization。每张图独立纵轴；负惩罚保留符号，真实 0 与未记录分开显示。标题右侧为当前详情实验的最新原始值。</p>
+        <div id="reward-component-charts" class="reward-charts-grid"></div>
+      </section>
+      <section class="details-grid">
+        <article class="panel"><div class="panel-header"><div><h2>最新奖励组成</h2><p>当前详情实验 · 带符号的实际贡献</p></div><span id="reward-reconstruction" class="subtle"></span></div><div class="table-wrap"><table><thead><tr><th>组成</th><th>最新值</th><th>字段</th></tr></thead><tbody id="reward-table"></tbody></table></div></article>
+        <article class="panel"><div class="panel-header"><div><h2>Checkpoints</h2><p>仅展示已发布记录，最新在前</p></div><span id="checkpoint-count" class="count">0</span></div><div class="table-wrap checkpoint-wrap"><table><thead><tr><th>Global transitions</th><th>保存时间</th><th>大小</th></tr></thead><tbody id="checkpoint-table"></tbody></table></div></article>
+      </section>
+      <details class="panel disclosure"><summary><span>完整运行配置</span><span class="muted">当前详情实验</span></summary><pre id="config-json"></pre></details>
+      <details class="panel disclosure"><summary><span>最新日志 / 原始指标</span><span class="muted">便于核对精确数值</span></summary><pre id="log-preview"></pre></details>
+      <footer class="page-footer"><span id="data-description">服务端最多返回 1,000 个历史点；数值保持原始日志口径。</span><span>页面时区：<span id="timezone"></span></span></footer>
+    </div>
+  </main>
+</body>
+</html>

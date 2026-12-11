@@ -17,27 +17,41 @@ import torch
 class FKRewardConfig:
   """Reward thresholds, weights, and independent complete-path tolerances.
 
+  t1 is the strictest completion. Position and orientation pay every reached
+  tier. A finished path pays its worst tier's ``complete_tier*_path_bonus``.
+  New training JSON pays 50/5/1; omitted t3 bonus preserves historical zero.
   ``velocity_full_reward_rad_s`` and ``acceleration_full_reward_rad_s2`` are
   the small-motion plateaus the user can tune. They are not hard speed limits.
   Optional success limits affect the path certificate, never clip commands.
+  The editable training JSON selects tanh pose shaping. Omitted shape retains
+  inverse-quadratic semantics for historical configs and checkpoints.
   """
 
-  position_reward_tier1_weight: float = 0.2
+  pose_reward_shape: str = "inverse_quadratic"
+  position_reward_tier1_weight: float = 0.5
   position_reward_tier2_weight: float = 0.3
-  orientation_reward_tier1_weight: float = 0.2
+  position_reward_tier3_weight: float = 0.2
+  orientation_reward_tier1_weight: float = 0.5
   orientation_reward_tier2_weight: float = 0.3
+  orientation_reward_tier3_weight: float = 0.2
   position_full_reward_tier1_m: float = 0.01
   position_decay_tier1_m: float = 0.05
   position_full_reward_tier2_m: float = 0.1
   position_decay_tier2_m: float = 0.1
+  position_full_reward_tier3_m: float = 0.2
+  position_decay_tier3_m: float = 0.2
   orientation_full_reward_tier1_deg: float = 2.0
   orientation_decay_tier1_deg: float = 5.0
   orientation_full_reward_tier2_deg: float = 10.0
   orientation_decay_tier2_deg: float = 10.0
+  orientation_full_reward_tier3_deg: float = 30.0
+  orientation_decay_tier3_deg: float = 30.0
   position_success_tier1_m: float = 0.01
   position_success_tier2_m: float = 0.05
+  position_success_tier3_m: float = 0.1
   orientation_success_tier1_deg: float = 2.0
   orientation_success_tier2_deg: float = 10.0
+  orientation_success_tier3_deg: float = 30.0
   velocity_reward_weight: float = 0.1
   velocity_full_reward_rad_s: float = 0.05
   velocity_decay_rad_s: float = 0.5
@@ -49,6 +63,7 @@ class FKRewardConfig:
   joint_limit_penalty: float = 0.1
   complete_tier1_path_bonus: float = 50.0
   complete_tier2_path_bonus: float = 5.0
+  complete_tier3_path_bonus: float = 0.0
   velocity_success_limit_rad_s: float | None = None
   acceleration_success_limit_rad_s2: float | None = None
   scale_dense_by_dt: bool = True
@@ -56,6 +71,10 @@ class FKRewardConfig:
   def __post_init__(self):
     for item in fields(self):
       value = getattr(self, item.name)
+      if item.name == "pose_reward_shape":
+        if value not in ("inverse_quadratic", "tanh"):
+          raise ValueError("pose_reward_shape must be inverse_quadratic or tanh")
+        continue
       if item.name == "scale_dense_by_dt":
         if not isinstance(value, bool):
           raise ValueError("scale_dense_by_dt must be a bool")
@@ -106,9 +125,37 @@ def eef_pose_errors(eef_poses: torch.Tensor, target: torch.Tensor):
   return position, orientation, target[..., 9] > 0, target[..., 10] > 0
 
 
-def plateau_reward(error: torch.Tensor, tolerance: float, decay: float):
-  """A unit plateau followed by an inverse-quadratic, nonzero tail."""
-  return 1 / (1 + ((error - tolerance).clamp_min(0) / decay).square())
+def plateau_reward(error: torch.Tensor, tolerance: float, decay: float, *,
+                   shape: str = "inverse_quadratic"):
+  """Unit reward inside tolerance, then a configurable bounded decay.
+
+  tanh uses 1 - tanh(x) = 2 * sigmoid(-2*x), evaluated in the latter form
+  to avoid cancellation to exact zero in float32 at moderately large x.
+  Motion rewards keep the historical inverse-quadratic default.
+  """
+  excess = (error - tolerance).clamp_min(0) / decay
+  if shape == "tanh":
+    return 2 * torch.sigmoid(-2 * excess)
+  if shape == "inverse_quadratic":
+    return 1 / (1 + excess.square())
+  raise ValueError("Unknown plateau reward shape")
+
+
+def _pose_pass(position_error, orientation_error, position_mask, orientation_mask,
+               position_tolerance, orientation_tolerance, constrained):
+  return (
+    (~position_mask | (position_error <= position_tolerance))
+    & (~orientation_mask | (orientation_error <= orientation_tolerance))
+  ).all(-1) & constrained
+
+
+def complete_bonus_for_tier(tier: torch.Tensor, cfg: FKRewardConfig) -> torch.Tensor:
+  """One terminal path bonus for the worst passing tier; a miss pays zero."""
+  bonus = torch.zeros(tier.shape, dtype=torch.float32, device=tier.device)
+  bonus = torch.where(tier == 1, torch.full_like(bonus, cfg.complete_tier1_path_bonus), bonus)
+  bonus = torch.where(tier == 2, torch.full_like(bonus, cfg.complete_tier2_path_bonus), bonus)
+  bonus = torch.where(tier == 3, torch.full_like(bonus, cfg.complete_tier3_path_bonus), bonus)
+  return bonus
 
 
 @torch.no_grad()
@@ -137,24 +184,25 @@ def compute_fk_reward(
   """
   position, orientation, pmask, rmask = eef_pose_errors(eef_poses, target)
   constrained = (pmask | rmask).any(-1)
-  pos_error_tier1 = torch.where(pmask, position, torch.zeros_like(position)).amax(-1)
-  rot_error_tier1 = torch.where(rmask, orientation, torch.zeros_like(orientation)).amax(-1)
-  pos_error_tier2 = torch.where(pmask, position, torch.zeros_like(position)).amax(-1)
-  rot_error_tier2 = torch.where(rmask, orientation, torch.zeros_like(orientation)).amax(-1)
-  position_reward_tier1 = cfg.position_reward_tier1_weight * plateau_reward(
-    pos_error_tier1, cfg.position_full_reward_tier1_m, cfg.position_decay_tier1_m,
-  ) * pmask.any(-1) # fine grained position reward
-  orientation_reward_tier1 = cfg.orientation_reward_tier1_weight * plateau_reward(
-    rot_error_tier1, math.radians(cfg.orientation_full_reward_tier1_deg), math.radians(cfg.orientation_decay_tier1_deg),
-  ) * rmask.any(-1) # fine grained orientation reward
-  position_reward_tier2 = cfg.position_reward_tier2_weight * plateau_reward(
-    pos_error_tier2, cfg.position_full_reward_tier2_m, cfg.position_decay_tier2_m,
-  ) * pmask.any(-1) # coarse grained position reward
-  orientation_reward_tier2 = cfg.orientation_reward_tier2_weight * plateau_reward(
-    rot_error_tier2, math.radians(cfg.orientation_full_reward_tier2_deg), math.radians(cfg.orientation_decay_tier2_deg),
-  ) * rmask.any(-1)
-  position_reward = position_reward_tier1 + position_reward_tier2
-  orientation_reward = orientation_reward_tier1 + orientation_reward_tier2
+  position_active, orientation_active = pmask.any(-1), rmask.any(-1)
+  position_error = torch.where(pmask, position, torch.zeros_like(position)).amax(-1)
+  orientation_error = torch.where(rmask, orientation, torch.zeros_like(orientation)).amax(-1)
+  tier_rewards = {}
+  for tier in (1, 2, 3):
+    tier_rewards[f"position_reward_tier{tier}"] = (
+      getattr(cfg, f"position_reward_tier{tier}_weight") * plateau_reward(
+        position_error, getattr(cfg, f"position_full_reward_tier{tier}_m"),
+        getattr(cfg, f"position_decay_tier{tier}_m"),
+        shape=cfg.pose_reward_shape) * position_active)
+    tier_rewards[f"orientation_reward_tier{tier}"] = (
+      getattr(cfg, f"orientation_reward_tier{tier}_weight") * plateau_reward(
+        orientation_error, math.radians(getattr(cfg, f"orientation_full_reward_tier{tier}_deg")),
+        math.radians(getattr(cfg, f"orientation_decay_tier{tier}_deg")),
+        shape=cfg.pose_reward_shape) * orientation_active)
+  position_reward = (tier_rewards["position_reward_tier1"]
+    + tier_rewards["position_reward_tier2"] + tier_rewards["position_reward_tier3"])
+  orientation_reward = (tier_rewards["orientation_reward_tier1"]
+    + tier_rewards["orientation_reward_tier2"] + tier_rewards["orientation_reward_tier3"])
   velocity = (joint_positions - previous_joint_positions) / dt
   acceleration = (joint_positions - 2 * previous_joint_positions + previous_previous_joint_positions) / dt**2
   max_velocity = velocity.abs().amax(-1)
@@ -172,22 +220,36 @@ def compute_fk_reward(
   default_pose_penalty = cfg.default_pose_penalty_weight * default_distance.clamp(max=1).mean(-1)
   finite = torch.isfinite(joint_positions).all(-1)
   within_limits = finite & ((joint_positions >= joint_lower) & (joint_positions <= joint_upper)).all(-1)
-  pose_pass_tier1 = (
-    (~pmask | (pos_error_tier1 <= cfg.position_success_tier1_m))
-    & (~rmask | (rot_error_tier1 <= math.radians(cfg.orientation_success_tier1_deg)))
-  ).all(-1) & constrained
-  motion_pass_tier1 = torch.ones_like(pose_pass_tier1)
+  pose_pass_tier1 = _pose_pass(
+    position, orientation, pmask, rmask,
+    cfg.position_success_tier1_m, math.radians(cfg.orientation_success_tier1_deg), constrained)
+  pose_pass_tier2 = _pose_pass(
+    position, orientation, pmask, rmask,
+    cfg.position_success_tier2_m, math.radians(cfg.orientation_success_tier2_deg), constrained)
+  pose_pass_tier3 = _pose_pass(
+    position, orientation, pmask, rmask,
+    cfg.position_success_tier3_m, math.radians(cfg.orientation_success_tier3_deg), constrained)
+  motion_pass = torch.ones_like(pose_pass_tier1)
   if cfg.velocity_success_limit_rad_s is not None:
-    motion_pass_tier1 &= max_velocity <= cfg.velocity_success_limit_rad_s
+    motion_pass &= max_velocity <= cfg.velocity_success_limit_rad_s
   if cfg.acceleration_success_limit_rad_s2 is not None:
-    motion_pass_tier1 &= ~has_three_frames | (max_acceleration <= cfg.acceleration_success_limit_rad_s2)
-  checked_tier1 = torch.full_like(pose_pass_tier1, collision_checked)
-  exact_pass_tier1 = pose_pass_tier1 & within_limits & motion_pass_tier1 & collision_free & checked_tier1
-  collision_cost_tier1 = cfg.collision_penalty * (~collision_free & checked_tier1)
-  limit_cost_tier1 = cfg.joint_limit_penalty * ~within_limits
+    motion_pass &= ~has_three_frames | (max_acceleration <= cfg.acceleration_success_limit_rad_s2)
+  checked = torch.full_like(pose_pass_tier1, collision_checked)
+  certificate = within_limits & motion_pass & collision_free & checked
+  exact_pass_tier1 = pose_pass_tier1 & certificate
+  exact_pass_tier2 = pose_pass_tier2 & certificate
+  exact_pass_tier3 = pose_pass_tier3 & certificate
+  # 1 is strictest. A later, looser tier does not replace a stricter pass.
+  complete_tier = torch.zeros(position_error.shape, dtype=torch.long, device=position_error.device)
+  complete_tier = torch.where(exact_pass_tier3, torch.full_like(complete_tier, 3), complete_tier)
+  complete_tier = torch.where(exact_pass_tier2, torch.full_like(complete_tier, 2), complete_tier)
+  complete_tier = torch.where(exact_pass_tier1, torch.full_like(complete_tier, 1), complete_tier)
+  collision_cost = cfg.collision_penalty * (~collision_free & checked)
+  limit_cost = cfg.joint_limit_penalty * ~within_limits
   rate = position_reward + orientation_reward + velocity_reward + acceleration_reward - default_pose_penalty
-  dense = (rate - collision_cost_tier1 - limit_cost) * (dt if cfg.scale_dense_by_dt else 1.0)
+  dense = (rate - collision_cost - limit_cost) * (dt if cfg.scale_dense_by_dt else 1.0)
   return {
+    **tier_rewards,
     "dense_reward": dense,
     "position_reward": position_reward,
     "orientation_reward": orientation_reward,
@@ -196,16 +258,23 @@ def compute_fk_reward(
     "default_pose_penalty": default_pose_penalty,
     "collision_penalty": collision_cost,
     "joint_limit_penalty": limit_cost,
-    "position_error_tier1_m": pos_error_tier1,
-    "orientation_error_tier1_rad": rot_error_tier1,
+    "position_error_m": position_error,
+    "orientation_error_rad": orientation_error,
     "joint_velocity_rad_s": max_velocity,
     "joint_acceleration_rad_s2": torch.where(has_three_frames, max_acceleration, torch.zeros_like(max_acceleration)),
     "acceleration_valid": has_three_frames,
     "constrained": constrained,
+    "pose_pass": pose_pass_tier1 | pose_pass_tier2 | pose_pass_tier3,
     "pose_pass_tier1": pose_pass_tier1,
+    "pose_pass_tier2": pose_pass_tier2,
+    "pose_pass_tier3": pose_pass_tier3,
     "within_joint_limits": within_limits,
-    "motion_pass_tier1": motion_pass_tier1,
+    "motion_pass": motion_pass,
     "collision_free": collision_free,
-    "collision_checked_tier1": checked_tier1,
+    "collision_checked": checked,
+    "exact_pass": complete_tier > 0,
     "exact_pass_tier1": exact_pass_tier1,
+    "exact_pass_tier2": exact_pass_tier2,
+    "exact_pass_tier3": exact_pass_tier3,
+    "complete_tier": complete_tier,
   }

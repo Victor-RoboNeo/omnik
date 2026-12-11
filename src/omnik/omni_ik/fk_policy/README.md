@@ -116,10 +116,13 @@ event reward is not multiplied by dt.
   reward; reset histories never cross episodes. Each smoothness weight is 0.1.
 * Default-pose penalty is `0.01 * mean(clamp(((q-q_default)/joint_scale)**2,0,1))`.
   Each joint saturates independently, and the total penalty is bounded by 0.01.
-* A complete path receives **50 once**, at its last real target, only when every
+* A complete path receives **50 / 5 / 1 once** for its worst passing tier
+  (Tier 1 / 2 / 3), at its last real target, only when every
   real frame passed both hands' tolerances, active joint bounds, optional hard
   motion limits and all configured geometric collision checks. Earlier failure
   permanently invalidates this episode's event reward. Padding earns nothing.
+  Configure `complete_tier1_path_bonus`, `complete_tier2_path_bonus`, and
+  `complete_tier3_path_bonus` in the training JSON; the bonuses do not stack.
 
 `velocity_success_limit_rad_s` and `acceleration_success_limit_rad_s2` default to
 null: the corresponding terms are smoothness rewards, not hard limits. Set

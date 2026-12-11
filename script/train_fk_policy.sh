@@ -5,18 +5,21 @@ FK_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [[ $# -lt 1 ]]; then
   echo "Usage: bash script/train_fk_policy.sh DATASET_DIR [ROBOT_JSON] [train options]" >&2
   echo "Single GPU: FK_DEVICE=cuda:0; multiple GPUs: FK_GPUS=0,1" >&2
+  echo "Robot defaults to config.robot_config; FK_CONFIG selects the training JSON" >&2
   exit 2
 fi
 FK_DATASET="$1"
 shift
-FK_ROBOT="$FK_ROOT/src/omnik/ik_gen/examples/bi_home.json"
+FK_ROBOT_ARGS=()
 if [[ $# -gt 0 && "$1" != --* ]]; then
-  FK_ROBOT="$1"
+  FK_ROBOT_ARGS=(--robot-config "$1")
   shift
 fi
 FK_RUN="${FK_RUN_DIR:-$FK_DATASET/fk_policy/flashsac}"
 FK_EXECUTABLE="${FK_PYTHON:-$FK_ROOT/.venv/bin/python}"
-cd "$FK_ROOT"
+FK_CONFIG_PATH="${FK_CONFIG:-$FK_ROOT/src/omnik/omni_ik/fk_policy/flashsac.json}"
+# Keep caller-relative dataset, config and robot paths consistent with the CLI.
+export PYTHONPATH="$FK_ROOT/src${PYTHONPATH:+:$PYTHONPATH}"
 FK_LAUNCH=(-m omnik.omni_ik.fk_policy)
 FK_SELECTED_DEVICE="${FK_DEVICE:-cuda:0}"
 if [[ ${FK_GPUS+x} ]]; then
@@ -43,6 +46,6 @@ if [[ ${FK_GPUS+x} ]]; then
     "--nproc-per-node=${#FK_GPU_IDS[@]}" --module omnik.omni_ik.fk_policy)
 fi
 exec "$FK_EXECUTABLE" "${FK_LAUNCH[@]}" train \
-  --input "$FK_DATASET" --robot-config "$FK_ROBOT" --run-dir "$FK_RUN" \
-  --config "$FK_ROOT/src/omnik/omni_ik/fk_policy/flashsac.json" \
+  --input "$FK_DATASET" ${FK_ROBOT_ARGS[@]+"${FK_ROBOT_ARGS[@]}"} --run-dir "$FK_RUN" \
+  --config "$FK_CONFIG_PATH" \
   --device "$FK_SELECTED_DEVICE" "$@"

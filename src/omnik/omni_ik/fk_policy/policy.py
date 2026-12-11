@@ -28,6 +28,11 @@ class FKPolicy:
     self.future_steps = int(future_steps)
     self.collision_verified = bool(collision_verified)
     self.kinematics, self.executor = make_components(spec, self.device)
+    base_obs_dim = (2 * self.executor.action_dim + 9 * len(spec["eef_names"])
+      + 11 * self.future_steps * len(spec["eef_names"]))
+    if learner.obs_dim not in (base_obs_dim + 3, base_obs_dim + 4):
+      raise ValueError("Checkpoint observation dimension is incompatible with robot and preview")
+    self.has_prefix_complete_tier = learner.obs_dim == base_obs_dim + 4
     self.neutral = torch.as_tensor(spec["kinematics"]["neutral"], device=self.device)
     self.qpos_indices = torch.as_tensor(spec["active_qpos_indices"], device=self.device)
 
@@ -76,7 +81,7 @@ class FKPolicy:
 
   @torch.no_grad()
   def act(self, state, targets, *, target_mask=None, prefix_all_pass=None,
-          remaining_fraction=None, deterministic=True):
+          remaining_fraction=None, prefix_complete_tier=None, deterministic=True):
     """Return normalized active joint-position goals [B,A]."""
     state = torch.as_tensor(state, device=self.device, dtype=torch.float32)
     if state.ndim != 2 or state.shape[-1] != 2 * self.spec["nv"]:
@@ -87,9 +92,19 @@ class FKPolicy:
       prefix_all_pass = torch.as_tensor(prefix_all_pass, device=self.device, dtype=torch.bool)
     if remaining_fraction is not None:
       remaining_fraction = torch.as_tensor(remaining_fraction, device=self.device, dtype=torch.float32)
+    if self.has_prefix_complete_tier:
+      if prefix_complete_tier is None:
+        prefix_complete_tier = (torch.ones(len(state), device=self.device, dtype=torch.long)
+          if prefix_all_pass is None else prefix_all_pass.long())
+      else:
+        prefix_complete_tier = torch.as_tensor(prefix_complete_tier, device=self.device, dtype=torch.long)
+    else:
+      # Legacy checkpoints consume the original three status columns.
+      prefix_complete_tier = None
     targets, valid = self._preview(targets, len(state), target_mask)
     obs = build_fk_observation(state, self.kinematics.eef_poses(state), targets,
       valid, self.executor, prefix_all_pass=prefix_all_pass,
+      prefix_complete_tier=prefix_complete_tier,
       remaining_fraction=remaining_fraction, collision_verified=self.collision_verified)
     return self.learner.act(obs, deterministic=deterministic)
 

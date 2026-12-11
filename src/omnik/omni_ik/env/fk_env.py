@@ -13,6 +13,7 @@ import torch
 
 from omnik.omni_ik.env.fk_rewards import (
   FKRewardConfig,
+  complete_bonus_for_tier,
   compute_fk_reward,
   quaternion_matrix,
   target_rotation,
@@ -22,7 +23,9 @@ from omnik.omni_ik.env.fk_rewards import (
 # Signed, weighted per-transition contributions, in reward_components order.
 # Dense terms include dt scaling; the event bonus is never scaled by dt.
 REWARD_COMPONENT_NAMES = (
-  "position", "orientation", "velocity", "acceleration", "default_pose",
+  "position_tier1", "position_tier2", "position_tier3",
+  "orientation_tier1", "orientation_tier2", "orientation_tier3",
+  "velocity", "acceleration", "default_pose",
   "collision", "joint_limit", "invalid_action", "complete_path_bonus",
 )
 
@@ -36,6 +39,7 @@ def build_fk_observation(
   executor,
   *,
   prefix_all_pass: torch.Tensor | None = None,
+  prefix_complete_tier: torch.Tensor | None = None,
   remaining_fraction: torch.Tensor | None = None,
   collision_verified: bool = False,
   position_scale_m: float = 1.0,
@@ -47,6 +51,8 @@ def build_fk_observation(
   [B,H,E,11] (or [B,H,E*11]), and availability [B,H]. Output order is normalized
   q, qvel, current EEF xyz/rotation6d, relative future xyz/rotation6d/masks,
   remaining fraction, prefix certificate, and collision-validation availability.
+  Supplying ``prefix_complete_tier`` appends its value divided by three. Omit
+  it only when constructing observations for a legacy three-status checkpoint.
   """
   batch, num_eefs = eef_poses.shape[:2]
   if future_targets.ndim == 3:
@@ -76,13 +82,18 @@ def build_fk_observation(
     current_rotation[..., :2].reshape(batch, num_eefs, 6),
   ], -1).flatten(1)
   if prefix_all_pass is None:
-    prefix_all_pass = torch.ones(batch, dtype=q.dtype, device=q.device)
+    prefix_all_pass = (torch.ones(batch, dtype=q.dtype, device=q.device)
+      if prefix_complete_tier is None else prefix_complete_tier > 0)
   if remaining_fraction is None:
     remaining_fraction = torch.ones(batch, dtype=q.dtype, device=q.device)
   verified = torch.full((batch,), float(collision_verified), dtype=q.dtype, device=q.device)
   status = torch.stack([
     remaining_fraction.to(q).clamp(0, 1), prefix_all_pass.to(q), verified,
   ], -1)
+  if prefix_complete_tier is not None:
+    if prefix_complete_tier.shape != (batch,):
+      raise ValueError("prefix_complete_tier must have shape [batch]")
+    status = torch.cat((status, prefix_complete_tier.to(q)[:, None] / 3), -1)
   return torch.cat([q, v, current, future, status], -1)
 
 
@@ -179,13 +190,14 @@ class FKTrajectoryEnv:
     self.history_count = torch.zeros_like(self.episode_ids)
     self.finished = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
     self.prefix_all_pass = torch.ones_like(self.finished)
+    self.prefix_complete_tier = torch.ones(self.num_envs, dtype=torch.long, device=self.device)
     self.prefix_pose_pass = torch.ones_like(self.finished)
     self.prefix_collision_free = torch.ones_like(self.finished)
     self.episode_returns = torch.zeros(self.num_envs, device=self.device)
     self.state = torch.zeros(self.num_envs, 2 * self.nv, device=self.device)
     self.previous_positions = torch.zeros(self.num_envs, self.action_dim, device=self.device)
     self.eef_poses = torch.zeros(self.num_envs, self.num_eefs, 7, device=self.device)
-    self.observation_dim = 2 * self.action_dim + 9 * self.num_eefs + 11 * self.future_steps * self.num_eefs + 3
+    self.observation_dim = 2 * self.action_dim + 9 * self.num_eefs + 11 * self.future_steps * self.num_eefs + 4
     initial_indices = self.future_offsets[None].expand(self.num_trajectories, -1)
     initial_valid = initial_indices < self.lengths[:, None]
     initial_indices = torch.minimum(initial_indices, self.lengths[:, None] - 1)
@@ -196,6 +208,7 @@ class FKTrajectoryEnv:
     # training step merely to support asynchronous automatic path resets.
     self.initial_observations = build_fk_observation(
       self.initial_states, self.initial_eef_poses, initial_targets, initial_valid, self.executor,
+      prefix_complete_tier=torch.ones(self.num_trajectories, dtype=torch.long, device=self.device),
       collision_verified=self.collision_checker is not None,
       position_scale_m=self.position_scale_m, velocity_scale_rad_s=self.velocity_scale_rad_s,
     )
@@ -225,6 +238,8 @@ class FKTrajectoryEnv:
     self.history_count = torch.where(reset_mask, 0, self.history_count)
     self.finished = self.finished & ~reset_mask
     self.prefix_all_pass = self.prefix_all_pass | reset_mask
+    self.prefix_complete_tier = torch.where(
+      reset_mask, torch.ones_like(self.prefix_complete_tier), self.prefix_complete_tier)
     self.prefix_pose_pass = self.prefix_pose_pass | reset_mask
     self.prefix_collision_free = self.prefix_collision_free | reset_mask
     self.episode_returns = torch.where(reset_mask, 0, self.episode_returns)
@@ -244,6 +259,7 @@ class FKTrajectoryEnv:
     return build_fk_observation(
       self.state, self.eef_poses, target, valid, self.executor,
       prefix_all_pass=self.prefix_all_pass, remaining_fraction=remaining_fraction,
+      prefix_complete_tier=self.prefix_complete_tier,
       collision_verified=self.collision_checker is not None,
       position_scale_m=self.position_scale_m, velocity_scale_rad_s=self.velocity_scale_rad_s,
     )
@@ -251,12 +267,16 @@ class FKTrajectoryEnv:
   @torch.no_grad()
   def observation_from(
     self, state, future_targets, future_valid,
-    prefix_all_pass=None, remaining_fraction=None,
+    prefix_all_pass=None, remaining_fraction=None, prefix_complete_tier=None,
   ):
     """Build inference features from caller-owned state and EEF preview."""
+    if prefix_complete_tier is None:
+      prefix_complete_tier = (torch.ones(len(state), dtype=torch.long, device=self.device)
+        if prefix_all_pass is None else prefix_all_pass.to(dtype=torch.long, device=self.device))
     return build_fk_observation(
       state, self._eef_poses(state), future_targets, future_valid, self.executor,
       prefix_all_pass=prefix_all_pass, remaining_fraction=remaining_fraction,
+      prefix_complete_tier=prefix_complete_tier,
       collision_verified=self.collision_checker is not None,
       position_scale_m=self.position_scale_m, velocity_scale_rad_s=self.velocity_scale_rad_s,
     )
@@ -291,19 +311,26 @@ class FKTrajectoryEnv:
       self.executor.action_scale, self.joint_lower, self.joint_upper,
       collision_free, self.collision_checker is not None, self.dt, self.reward_config,
     )
-    frame_pass = task["exact_pass"] & action_valid
-    self.prefix_all_pass &= ~active | frame_pass
+    frame_tier = torch.where(action_valid, task["complete_tier"], torch.zeros_like(task["complete_tier"]))
+    failed = (self.prefix_complete_tier == 0) | (frame_tier == 0)
+    combined_tier = torch.where(
+      failed, torch.zeros_like(frame_tier), torch.maximum(self.prefix_complete_tier, frame_tier))
+    self.prefix_complete_tier = torch.where(active, combined_tier, self.prefix_complete_tier)
+    self.prefix_all_pass &= ~active | (combined_tier > 0)
     self.prefix_pose_pass &= ~active | task["pose_pass"]
     self.prefix_collision_free &= ~active | (collision_free & (self.collision_checker is not None))
     terminated = active & (self.frame_indices + 1 == self.lengths[self.episode_ids])
-    path_success = terminated & self.prefix_all_pass
-    path_bonus = path_success.to(q.dtype) * self.reward_config.complete_path_bonus
+    path_success = terminated & (combined_tier > 0)
+    path_bonus = torch.where(
+      terminated, complete_bonus_for_tier(combined_tier, self.reward_config).to(q.dtype),
+      torch.zeros(self.num_envs, device=self.device))
     invalid_cost = (~action_valid).to(q.dtype) * self.reward_config.joint_limit_penalty
     invalid_cost *= self.dt if self.reward_config.scale_dense_by_dt else 1.0
     reward = torch.where(active, task["dense_reward"] - invalid_cost, torch.zeros_like(path_bonus)) + path_bonus
     dense_scale = self.dt if self.reward_config.scale_dense_by_dt else 1.0
     dense_components = torch.stack((
-      task["position_reward"], task["orientation_reward"],
+      task["position_reward_tier1"], task["position_reward_tier2"], task["position_reward_tier3"],
+      task["orientation_reward_tier1"], task["orientation_reward_tier2"], task["orientation_reward_tier3"],
       task["velocity_reward"], task["acceleration_reward"],
       -task["default_pose_penalty"], -task["collision_penalty"],
       -task["joint_limit_penalty"],
@@ -325,11 +352,20 @@ class FKTrajectoryEnv:
     }
     info.update(
       reward_components=components,
+      achieved_next_eef=next_eef.clone(),
+      frame_certificate=(task["within_joint_limits"] & task["motion_pass"]
+        & task["collision_free"] & task["collision_checked"] & action_valid & active),
       transition_next_obs=transition_next_obs,
       active=active,
       episode_id=self.episode_ids.clone(),
       frame_index=(self.frame_indices - active.to(self.frame_indices.dtype)).clone(),
       whole_path_success=path_success,
+      # Exclusive worst tiers: their terminal counts sum to whole_path_success.
+      whole_path_success_tier1=terminated & (combined_tier == 1),
+      whole_path_success_tier2=terminated & (combined_tier == 2),
+      whole_path_success_tier3=terminated & (combined_tier == 3),
+      episode_complete_tier=torch.where(terminated, combined_tier, torch.zeros_like(combined_tier)),
+      prefix_complete_tier=self.prefix_complete_tier.clone(),
       complete_path_bonus=path_bonus,
       episode_finished=terminated,
       episode_return=torch.where(terminated, self.episode_returns, torch.zeros_like(reward)),
@@ -339,6 +375,9 @@ class FKTrajectoryEnv:
     )
     info.update({f"reward_{name}": value for name, value in
       zip(REWARD_COMPONENT_NAMES, components.unbind(-1), strict=True)})
+    # Keep aggregate aliases for existing reward consumers; logging uses tiers.
+    info["reward_position"] = components[:, :3].sum(-1)
+    info["reward_orientation"] = components[:, 3:6].sum(-1)
     if self.auto_reset:
       new_episodes = self._sample_episodes()
       self._reset_slots(terminated, new_episodes)

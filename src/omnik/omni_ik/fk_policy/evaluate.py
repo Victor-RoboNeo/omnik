@@ -33,9 +33,9 @@ def _native_audit(robot, states, episode, config):
     p, r = pose_error(robot.fk(q), episode["eef_poses"][frame])
     pmask = episode["position_constraint_mask"][frame]
     rmask = episode["orientation_constraint_mask"][frame]
-    if np.any(np.linalg.norm(p, axis=-1)[pmask] > config.reward.position_success_m + 1e-7):
+    if np.any(np.linalg.norm(p, axis=-1)[pmask] > config.reward.position_success_tier3_m + 1e-7):
       return False, f"frame={frame}:native_position_tolerance"
-    if np.any(np.linalg.norm(r, axis=-1)[rmask] > math.radians(config.reward.orientation_success_deg) + 1e-7):
+    if np.any(np.linalg.norm(r, axis=-1)[rmask] > math.radians(config.reward.orientation_success_tier3_deg) + 1e-7):
       return False, f"frame={frame}:native_orientation_tolerance"
     previous = q
   return True, "ok"
@@ -71,7 +71,7 @@ def evaluate(checkpoint, input_path, robot_config, *, device="cuda:0", output=No
     success = torch.zeros(batch_size, device=device, dtype=torch.bool)
     states = []
     for _ in range(frames):
-      action = policy.learner.act(obs, deterministic=True)
+      action = policy.learner.act(obs[:, :policy.learner.obs_dim], deterministic=True)
       obs, reward, _, _, info = env.step(action)
       errors = torch.stack([info[key] for key in (
         "position_error_m", "orientation_error_rad", "joint_velocity_rad_s",

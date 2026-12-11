@@ -9,6 +9,7 @@ import random
 import re
 import shutil
 import time
+from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -19,6 +20,7 @@ import torch.distributed as dist
 from omnik.omni_ik.data.gd.io import file_sha256, write_json
 from omnik.omni_ik.env.fk_collision import make_collision_checker
 from omnik.omni_ik.env.fk_env import FKTrajectoryEnv, REWARD_COMPONENT_NAMES
+from omnik.omni_ik.env.fk_rewards import FKRewardConfig
 
 from . import FORMAT
 from .data import load_robot, load_trajectories, make_components, robot_spec
@@ -303,7 +305,7 @@ def _train(input_path, robot_config, run_dir, config, *, device, resume, dry_run
   dataset = load_trajectories(input_path, robot, fps=config.fps,
     input_basis=config.input_basis, device=selected_device, max_episodes=config.max_episodes)
   spec = robot_spec(robot, dt=dataset.dt)
-  obs_dim = 2 * spec["action_dim"] + 9 * len(spec["eef_names"]) + 11 * config.future_steps * len(spec["eef_names"]) + 3
+  obs_dim = 2 * spec["action_dim"] + 9 * len(spec["eef_names"]) + 11 * config.future_steps * len(spec["eef_names"]) + 4
   report = {
     "format": FORMAT, "input": str(Path(input_path).expanduser().resolve()),
     "robot_config": str(Path(robot_config).expanduser().resolve()),
@@ -354,14 +356,28 @@ def _train(input_path, robot_config, run_dir, config, *, device, resume, dry_run
     seed=rank_seed)
   learner = FlashSAC(env.observation_dim, env.action_dim, config.flashsac,
     selected_device, distributed=context)
-  replay = ReplayBuffer(config.replay_capacity, env.observation_dim, env.action_dim, selected_device)
+  if config.replay_type == "dher":
+    from .dher import DHERReplayBuffer
+
+    replay = DHERReplayBuffer(config.replay_capacity, env.observation_dim,
+      env.action_dim, selected_device, env=env,
+      candidate_count=config.dher_candidate_count,
+      hindsight_probability=config.dher_hindsight_probability)
+  else:
+    replay = ReplayBuffer(config.replay_capacity, env.observation_dim, env.action_dim, selected_device)
   steps, initial_steps = 0, 0
   if resume is not None:
     saved = torch.load(Path(resume).expanduser(), map_location=selected_device, weights_only=False)
     prior_config, requested_config = dict(saved["train_config"]), config.to_dict()
     # Older adaptive runs predate the optional fixed_temperature setting.
     prior_config["flashsac"] = FlashSACConfig(**prior_config["flashsac"]).to_dict()
-    for runtime_setting in ("total_steps", "log_every_steps", "checkpoint_every_steps"):
+    # Missing pose_reward_shape means historical inverse-quadratic shaping.
+    # Normalize its default before comparison; changing reward still rejects
+    # resume so old critic targets cannot silently acquire new semantics.
+    prior_config["reward"] = asdict(FKRewardConfig(**prior_config["reward"]))
+    for name in ("replay_type", "dher_candidate_count", "dher_hindsight_probability"):
+      prior_config.setdefault(name, getattr(config.__class__(), name))
+    for runtime_setting in ("total_steps", "log_every_steps", "checkpoint_every_steps", "robot_config"):
       prior_config.pop(runtime_setting, None)
       requested_config.pop(runtime_setting, None)
     if (saved.get("format") != FORMAT or saved["robot_spec"] != spec
@@ -380,12 +396,15 @@ def _train(input_path, robot_config, run_dir, config, *, device, resume, dry_run
   context.broadcast_model(learner)
   report.update(collision=checker.describe(), replay_bytes=sum(
     tensor.numel() * tensor.element_size() for tensor in replay.storage.values()),
+    replay_type=config.replay_type,
+    replay_auxiliary_bytes=getattr(replay, "auxiliary_bytes", 0),
+    observation_status=["remaining_fraction", "prefix_all_pass", "collision_verified", "prefix_complete_tier_div3"],
     resume_semantics="optimizer_and_statistics_restored_replay_and_episodes_recollected")
   if is_main:
     write_json(run_dir / "resolved_config.json", report)
   context.barrier()
   obs = env.reset()
-  counters = torch.zeros(8 + len(REWARD_COMPONENT_NAMES), device=selected_device)
+  counters = torch.zeros(8 + len(REWARD_COMPONENT_NAMES) + 3, device=selected_device)
   metric_totals = {}
   last_log, last_checkpoint = steps, steps
   if selected_device.type == "cuda":
@@ -417,7 +436,11 @@ def _train(input_path, robot_config, run_dir, config, *, device, resume, dry_run
     timing_marks.append(timings.mark())
     next_obs, reward, terminated, truncated, info = env.step(action)
     timing_marks.append(timings.mark())
-    replay.add(obs, action, reward, info["transition_next_obs"], terminated, truncated)
+    replay_args = (obs, action, reward, info["transition_next_obs"], terminated, truncated)
+    if config.replay_type == "dher":
+      replay.add(*replay_args, info=info)
+    else:
+      replay.add(*replay_args)
     learner.observe_rewards(reward, terminated, truncated)
     learner.reset_noise(terminated | truncated)
     obs = next_obs
@@ -426,11 +449,15 @@ def _train(input_path, robot_config, run_dir, config, *, device, resume, dry_run
       info["whole_path_success"].sum(), info["episode_pose_pass"].sum(),
       info["episode_collision_free"].sum(), info["position_error_m"].sum(),
       info["orientation_error_rad"].sum(), info["episode_return"].sum())),
-      info["reward_components"].sum(dim=0)))
+      info["reward_components"].sum(dim=0),
+      torch.stack([(info["episode_complete_tier"] == tier).sum()
+        for tier in (1, 2, 3)])))
     timing_marks.append(timings.mark())
     if steps - initial_steps >= config.warmup_steps and len(replay) >= config.batch_size:
       for _ in range(config.updates_per_batch):
         _accumulate_metrics(metric_totals, learner.update(replay.sample(config.batch_size)))
+      if config.replay_type == "dher":
+        _accumulate_metrics(metric_totals, replay.stats())
     timing_marks.append(timings.mark())
     timings.records.append(timing_marks)
     logged = False
@@ -460,7 +487,9 @@ def _train(input_path, robot_config, run_dir, config, *, device, resume, dry_run
         "mean_max_hand_position_error_m": values[5] / interval,
         "mean_max_hand_orientation_error_rad": values[6] / interval,
         "mean_episode_return": values[7] / finished,
-        **_reward_breakdown_metrics(values[8:], interval, values[0] / interval),
+        **_reward_breakdown_metrics(values[8:8 + len(REWARD_COMPONENT_NAMES)], interval, values[0] / interval),
+        **{f"complete_path_tier{tier}_rate": values[8 + len(REWARD_COMPONENT_NAMES) + tier - 1] / finished
+          for tier in (1, 2, 3)},
         **_mean_metrics(metric_totals, context),
       }
       if not all(math.isfinite(v) for v in row.values()):
